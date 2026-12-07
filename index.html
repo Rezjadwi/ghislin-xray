@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>GHISLIN // X-RAY MIRROR</title>
+<style>
+  :root{
+    --bg:#000;
+    --fg:#e6e6e6;
+    --acc:#ff2a2a;
+    --mono:'Courier New',monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;background:var(--bg);color:var(--fg);font-family:var(--mono);overflow:hidden}
+  #stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000}
+  #video,#canvas,#fx{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  #video{opacity:0;pointer-events:none}
+  #canvas{pointer-events:none}
+  #fx{pointer-events:none;mix-blend-mode:screen;opacity:.35}
+
+  /* UI */
+  #hud{
+    position:fixed;top:0;left:0;right:0;padding:10px 14px;
+    display:flex;justify-content:space-between;align-items:center;
+    font-size:11px;letter-spacing:.2em;text-transform:uppercase;
+    background:linear-gradient(180deg,rgba(0,0,0,.7),transparent);z-index:5;
+    pointer-events:none;
+  }
+  #hud .brand{color:var(--acc);font-weight:700}
+  #hud .brand::before{content:"● ";color:var(--acc)}
+
+  #panel{
+    position:fixed;left:10px;bottom:10px;z-index:6;
+    background:rgba(10,0,0,.78);border:1px solid #330000;
+    padding:10px 12px;max-width:280px;font-size:11px;
+    backdrop-filter:blur(6px);
+  }
+  #panel h2{font-size:10px;letter-spacing:.3em;color:var(--acc);margin-bottom:8px;border-bottom:1px solid #330000;padding-bottom:4px}
+  #panel label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:5px 0;cursor:pointer}
+  #panel input[type=range]{width:120px;accent-color:var(--acc)}
+  #panel select,#panel button{
+    width:100%;background:#000;color:var(--fg);border:1px solid #550000;
+    padding:5px;font-family:var(--mono);font-size:11px;margin-top:4px;cursor:pointer;
+  }
+  #panel button:hover{background:var(--acc);color:#000}
+  #panel .row{display:flex;gap:6px;align-items:center;margin:4px 0}
+  #panel .chk{display:flex;align-items:center;gap:6px}
+
+  #start{
+    position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;background:#000;cursor:pointer;
+    text-align:center;padding:20px;
+  }
+  #start h1{font-size:40px;letter-spacing:.4em;color:var(--acc);margin-bottom:8px}
+  #start p{font-size:12px;letter-spacing:.2em;opacity:.7;margin-bottom:24px}
+  #start .btn{padding:14px 30px;border:1px solid var(--acc);color:var(--acc);letter-spacing:.3em;font-size:14px}
+  #start .btn:hover{background:var(--acc);color:#000}
+
+  #rec{position:fixed;top:40px;right:14px;z-index:6;display:none;align-items:center;gap:6px;font-size:11px;color:var(--acc)}
+  #rec .dot{width:8px;height:8px;background:var(--acc);border-radius:50%;animation:blink 1s infinite}
+  @keyframes blink{50%{opacity:.2}}
+
+  #status{position:fixed;bottom:10px;right:10px;z-index:5;font-size:10px;opacity:.6;letter-spacing:.2em}
+
+  /* Grain layer */
+  #grain{
+    position:fixed;inset:0;z-index:4;pointer-events:none;mix-blend-mode:overlay;opacity:.18;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' stitchTiles='stitch'/></filter><rect width='100%25' height='100%25' filter='url(%23n)' opacity='0.9'/></svg>");
+  }
+  /* Scanlines */
+  #scan{
+    position:fixed;inset:0;z-index:4;pointer-events:none;opacity:.18;mix-blend-mode:multiply;
+    background:repeating-linear-gradient(to bottom,rgba(0,0,0,0) 0,rgba(0,0,0,0) 2px,rgba(0,0,0,.6) 3px);
+  }
+  /* Vignette */
+  #vign{position:fixed;inset:0;z-index:4;pointer-events:none;
+    background:radial-gradient(ellipse at center,transparent 50%,#000 110%);}
+
+  @media (max-width:640px){
+    #panel{max-width:200px;font-size:10px}
+    #panel input[type=range]{width:80px}
+    #start h1{font-size:28px}
+  }
+</style>
+</head>
+<body>
+
+<div id="start">
+  <h1>GHISLIN</h1>
+  <p>X-RAY MIRROR // HUMAN VISUAL FREKUENSI TENSION</p>
+  <div class="btn">[ TAP TO ENTER ]</div>
+  <p style="margin-top:20px;font-size:10px;opacity:.4">camera stays on your device. nothing uploaded.</p>
+</div>
+
+<div id="stage">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+  <canvas id="fx"></canvas>
+  <div id="scan"></div>
+  <div id="grain"></div>
+  <div id="vign"></div>
+</div>
+
+<div id="hud">
+  <div class="brand">GHISLIN / XRAY</div>
+  <div id="fps">00 FPS</div>
+</div>
+
+<div id="rec"><div class="dot"></div><span>REC</span></div>
+
+<div id="panel">
+  <h2>CONTROL</h2>
+
+  <label>Mode
+    <select id="mode">
+      <option value="xray">X-Ray</option>
+      <option value="solid">Solid Bone</option>
+      <option value="mixed">Mixed Reality</option>
+      <option value="gore">Gore / Metal</option>
+    </select>
+  </label>
+
+  <label>Bone glow
+    <input id="glow" type="range" min="0" max="100" value="70">
+  </label>
+  <label>Line width
+    <input id="lw" type="range" min="1" max="20" value="6">
+  </label>
+  <label>Scale
+    <input id="scale" type="range" min="80" max="140" value="100">
+  </label>
+  <label>Y offset
+    <input id="yoff" type="range" min="-50" max="50" value="0">
+  </label>
+  <label>Reveal (real skin)
+    <input id="reveal" type="range" min="0" max="100" value="0">
+  </label>
+  <label>Grain
+    <input id="grainCtl" type="range" min="0" max="100" value="18">
+  </label>
+  <label>Chromatic
+    <input id="chrom" type="range" min="0" max="30" value="4">
+  </label>
+
+  <div class="chk"><input type="checkbox" id="showJoints" checked><label for="showJoints">Joints</label></div>
+  <div class="chk"><input type="checkbox" id="showSkull" checked><label for="showSkull">Skull</label></div>
+  <div class="chk"><input type="checkbox" id="showRib" checked><label for="showRib">Ribcage</label></div>
+  <div class="chk"><input type="checkbox" id="showHands" checked><label for="showHands">Hand bones</label></div>
+  <div class="chk"><input type="checkbox" id="mirror" checked><label for="mirror">Mirror</label></div>
+
+  <button id="snap">SNAP PHOTO</button>
+  <button id="recBtn">START REC</button>
+</div>
+
+<div id="status">LOADING MODEL...</div>
+
+<!-- MediaPipe Tasks Vision -->
+<script type="module">
+import { PoseLandmarker, FilesetResolver, DrawingUtils }
+  from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const fx = document.getElementById('fx');
+const ctx = canvas.getContext('2d');
+const fxctx = fx.getContext('2d');
+const statusEl = document.getElementById('status');
+const fpsEl = document.getElementById('fps');
+const startEl = document.getElementById('start');
+const recEl = document.getElementById('rec');
+
+// controls
+const $ = id => document.getElementById(id);
+const C = {
+  mode: $('mode'), glow: $('glow'), lw: $('lw'), scale: $('scale'),
+  yoff: $('yoff'), reveal: $('reveal'), grain: $('grainCtl'), chrom: $('chrom'),
+  joints: $('showJoints'), skull: $('showSkull'), rib: $('showRib'),
+  hands: $('showHands'), mirror: $('mirror')
+};
+
+C.grain.addEventListener('input', e => document.getElementById('grain').style.opacity = e.target.value/100);
+C.mirror.addEventListener('change', () => {
+  const t = C.mirror.checked ? 'scaleX(-1)' : 'scaleX(1)';
+  video.style.transform = t; canvas.style.transform = t; fx.style.transform = t;
+});
+
+let landmarker, running = false, lastVideoTime = -1, fps = 0, frameN = 0, fpsT = performance.now();
+let latestResult = null;
+
+async function init() {
+  statusEl.textContent = 'LOADING MODEL...';
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  );
+  landmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath:
+        "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task",
+      delegate: "GPU"
+    },
+    runningMode: "VIDEO",
+    numPoses: 1,
+    minPoseDetectionConfidence: 0.5,
+    minPosePresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5,
+    outputSegmentationMasks: true
+  });
+  statusEl.textContent = 'MODEL READY. TAP TO START.';
+}
+
+async function startCam() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+    resize();
+    running = true;
+    statusEl.textContent = 'TRACKING';
+    loop();
+  } catch(e) {
+    statusEl.textContent = 'CAMERA DENIED: ' + e.message;
+    alert('Camera access required. ' + e.message);
+  }
+}
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  canvas.width = w; canvas.height = h;
+  fx.width = w; fx.height = h;
+}
+window.addEventListener('resize', resize);
+
+// MediaPipe pose landmark index map (33 points)
+// 0 nose, 11/12 shoulders, 13/14 elbows, 15/16 wrists,
+// 23/24 hips, 25/26 knees, 27/28 ankles, 29/30 heels, 31/32 foot index
+// 17/18 pinky, 19/20 index, 21/22 thumb
+// 7/8 ears, 2/5 eyes
+
+const BONES = [
+  // spine / torso
+  [11,12],[11,23],[12,24],[23,24],
+  // arms
+  [11,13],[13,15],[12,14],[14,16],
+  // legs
+  [23,25],[25,27],[24,26],[26,28],
+  // feet
+  [27,29],[29,31],[27,31],
+  [28,30],[30,32],[28,32],
+  // hand (simple)
+  [15,17],[15,19],[15,21],[17,19],
+  [16,18],[16,20],[16,22],[18,20],
+];
+
+const RIB_PAIRS = [
+  // fake rib lines between shoulders+hips
+  // y interpolation done in draw
+];
+
+function midpoint(a,b){ return {x:(a.x+b.x)/2, y:(a.y+b.y)/2, z:(a.z+b.z)/2, visibility:Math.min(a.visibility||1,b.visibility||1)}; }
+
+function drawSkull(ctx, lm, w, h, mode, color, glow) {
+  if (!C.skull.checked) return;
+  const nose = lm[0], lEar = lm[7], rEar = lm[8], lSh = lm[11], rSh = lm[12];
+  if (!nose) return;
+  const headW = Math.hypot((lEar.x-rEar.x)*w,(lEar.y-rEar.y)*h) * 1.1;
+  const headH = headW * 1.3;
+  const cx = nose.x * w;
+  const cy = nose.y * h - headH*0.15;
+
+  ctx.save();
+  ctx.shadowBlur = glow;
+  ctx.shadowColor = color;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = mode==='solid' ? '#1a0000' : 'rgba(10,0,0,0.3)';
+  ctx.lineWidth = parseFloat(C.lw.value)*0.6;
+
+  // cranium
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, headW*0.5, headH*0.5, 0, 0, Math.PI*2);
+  if (mode==='solid'||mode==='gore') ctx.fill();
+  ctx.stroke();
+
+  // eye sockets
+  const eyeY = cy + headH*0.05;
+  const eyeR = headW*0.12;
+  ctx.fillStyle = '#000';
+  ctx.beginPath(); ctx.ellipse(cx-headW*0.18, eyeY, eyeR, eyeR*1.2, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cx+headW*0.18, eyeY, eyeR, eyeR*1.2, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+
+  // nose cavity
+  ctx.beginPath();
+  ctx.moveTo(cx, eyeY+eyeR*0.8);
+  ctx.lineTo(cx-headW*0.06, cy+headH*0.25);
+  ctx.lineTo(cx+headW*0.06, cy+headH*0.25);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+
+  // teeth line
+  const jawY = cy + headH*0.42;
+  ctx.beginPath();
+  ctx.moveTo(cx-headW*0.25, jawY);
+  ctx.lineTo(cx+headW*0.25, jawY);
+  ctx.stroke();
+  for (let i=-4;i<=4;i++){
+    const tx = cx + i*(headW*0.055);
+    ctx.beginPath();
+    ctx.moveTo(tx, jawY);
+    ctx.lineTo(tx, jawY+headH*0.07);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawRibcage(ctx, lm, w, h, mode, color, glow) {
+  if (!C.rib.checked) return;
+  const lSh = lm[11], rSh = lm[12], lHip = lm[23], rHip = lm[24];
+  if (!lSh||!rSh||!lHip||!rHip) return;
+
+  const topL = { x:lSh.x*w, y:lSh.y*h };
+  const topR = { x:rSh.x*w, y:rSh.y*h };
+  const botL = { x:lHip.x*w, y:lHip.y*h };
+  const botR = { x:rHip.x*w, y:rHip.y*h };
+
+  ctx.save();
+  ctx.shadowBlur = glow;
+  ctx.shadowColor = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = parseFloat(C.lw.value)*0.5;
+
+  // sternum
+  const smX = (topL.x+topR.x)/2;
+  const smY = (topL.y+topR.y)/2;
+  const emX = (botL.x+botR.x)/2;
+  const emY = (botL.y+botR.y)/2;
+  ctx.beginPath();
+  ctx.moveTo(smX, smY);
+  ctx.lineTo(emX, emY);
+  ctx.stroke();
+
+  // ribs (7 pairs)
+  for (let i=1;i<=7;i++){
+    const t = i/8;
+    const lx = topL.x + (botL.x-topL.x)*t;
+    const ly = topL.y + (botL.y-topL.y)*t;
+    const rx = topR.x + (botR.x-topR.x)*t;
+    const ry = topR.y + (botR.y-topR.y)*t;
+    const mx = smX + (emX-smX)*t;
+    const my = smY + (emY-smY)*t;
+
+    // left rib curve
+    ctx.beginPath();
+    ctx.moveTo(mx, my);
+    ctx.quadraticCurveTo(lx - (lx-mx)*0.15, (ly+my)/2 + 4, lx, ly);
+    ctx.stroke();
+
+    // right rib
+    ctx.beginPath();
+    ctx.moveTo(mx, my);
+    ctx.quadraticCurveTo(rx - (rx-mx)*0.15, (ry+my)/2 + 4, rx, ry);
+    ctx.stroke();
+  }
+
+  // pelvis
+  ctx.beginPath();
+  ctx.moveTo(botL.x, botL.y);
+  ctx.quadraticCurveTo((botL.x+botR.x)/2, botL.y + 30, botR.x, botR.y);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawHandBones(ctx, lm, w, h, color, glow) {
+  if (!C.hands.checked) return;
+  const groups = [
+    [15,17,19,21], // left wrist, pinky, index, thumb
+    [16,18,20,22]
+  ];
+  ctx.save();
+  ctx.shadowBlur = glow*0.6;
+  ctx.shadowColor = color;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = parseFloat(C.lw.value)*0.4;
+  for (const g of groups) {
+    const wrist = lm[g[0]];
+    if (!wrist) continue;
+    const wx = wrist.x*w, wy = wrist.y*h;
+    for (let i=1;i<g.length;i++){
+      const p = lm[g[i]]; if (!p) continue;
+      const px = p.x*w, py = p.y*h;
+      ctx.beginPath();
+      ctx.moveTo(wx, wy);
+      // phalange segments (2 joints simulated)
+      const mx = wx + (px-wx)*0.5;
+      const my = wy + (py-wy)*0.5;
+      ctx.lineTo(mx, my);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(mx,my,2,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(px,py,3,0,Math.PI*2); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function colorForMode(mode) {
+  switch(mode){
+    case 'xray':  return '#aaffff';
+    case 'solid': return '#e6dcc4';
+    case 'mixed': return '#ffffff';
+    case 'gore':  return '#ff1a1a';
+  }
+  return '#ffffff';
+}
+
+function render(result) {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0,0,w,h);
+  fxctx.clearRect(0,0,fx.width,fx.height);
+
+  const mode = C.mode.value;
+  const color = colorForMode(mode);
+  const glow = parseFloat(C.glow.value);
+  const lw = parseFloat(C.lw.value);
+  const scale = parseFloat(C.scale.value)/100;
+  const yoff = parseFloat(C.yoff.value);
+
+  // Mixed: overlay real face via video-less approach — the <video> is hidden,
+  // we show it through reveal slider on fx layer.
+  const reveal = parseFloat(C.reveal.value)/100;
+  if (reveal>0 && mode==='mixed') {
+    fxctx.save();
+    fxctx.globalAlpha = reveal;
+    fxctx.drawImage(video, 0, 0, fx.width, fx.height);
+    fxctx.restore();
+  }
+
+  if (!result || !result.landmarks || result.landmarks.length===0) return;
+  const lm = result.landmarks[0].map(p => ({
+    x: p.x,
+    y: p.y + yoff/h,
+    z: p.z,
+    visibility: p.visibility
+  }));
+
+  // scale around nose
+  if (scale !== 1 && lm[0]) {
+    const cx = lm[0].x, cy = lm[0].y;
+    for (const p of lm) {
+      p.x = cx + (p.x-cx)*scale;
+      p.y = cy + (p.y-cy)*scale;
+    }
+  }
+
+  // BONES
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.shadowBlur = glow;
+  ctx.shadowColor = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lw;
+
+  for (const [a,b] of BONES) {
+    const pa = lm[a], pb = lm[b];
+    if (!pa || !pb) continue;
+    if ((pa.visibility||1)<0.3 || (pb.visibility||1)<0.3) continue;
+    ctx.beginPath();
+    ctx.moveTo(pa.x*w, pa.y*h);
+    ctx.lineTo(pb.x*w, pb.y*h);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // JOINTS
+  if (C.joints.checked) {
+    ctx.save();
+    ctx.shadowBlur = glow*0.8;
+    ctx.shadowColor = color;
+    ctx.fillStyle = color;
+    for (let i=0;i<lm.length;i++){
+      const p = lm[i];
+      if ((p.visibility||1)<0.3) continue;
+      if (i<=10) continue; // skip face dots (skull handles it)
+      ctx.beginPath();
+      ctx.arc(p.x*w, p.y*h, lw*0.6, 0, Math.PI*2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  drawRibcage(ctx, lm, w, h, mode, color, glow);
+  drawSkull(ctx, lm, w, h, mode, color, glow);
+  drawHandBones(ctx, lm, w, h, color, glow);
+
+  // Chromatic aberration pass on bones
+  const ch = parseFloat(C.chrom.value);
+  if (ch>0) {
+    fxctx.save();
+    fxctx.globalCompositeOperation = 'lighter';
+    fxctx.globalAlpha = 0.5;
+    fxctx.filter = `blur(0.5px)`;
+    fxctx.drawImage(canvas, ch, 0);
+    fxctx.drawImage(canvas, -ch, 0);
+    fxctx.restore();
+  }
+
+  // Gore drip
+  if (mode==='gore') {
+    const now = performance.now();
+    ctx.save();
+    ctx.fillStyle = 'rgba(180,0,0,0.6)';
+    ctx.shadowColor = '#ff0000';
+    ctx.shadowBlur = 20;
+    for (let i=0;i<lm.length;i++){
+      const p = lm[i];
+      if ((p.visibility||1)<0.3) continue;
+      const seed = (i*37 + Math.floor(now/120)) % 100;
+      if (seed < 15) {
+        const x = p.x*w, y = p.y*h;
+        const drip = 10 + (seed%20);
+        ctx.beginPath();
+        ctx.moveTo(x-2, y);
+        ctx.quadraticCurveTo(x, y+drip*0.5, x+1, y+drip);
+        ctx.quadraticCurveTo(x+3, y+drip*0.5, x+2, y);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+}
+
+async function loop() {
+  if (!running) return;
+  const now = performance.now();
+  if (video.currentTime !== lastVideoTime && video.readyState >= 2) {
+    lastVideoTime = video.currentTime;
+    try {
+      const result = landmarker.detectForVideo(video, now);
+      latestResult = result;
+    } catch(e){}
+  }
+  render(latestResult);
+
+  frameN++;
+  if (now - fpsT > 500) {
+    fps = Math.round(frameN*1000/(now-fpsT));
+    fpsEl.textContent = String(fps).padStart(2,'0') + ' FPS';
+    frameN = 0; fpsT = now;
+  }
+  requestAnimationFrame(loop);
+}
+
+// Snap
+$('snap').addEventListener('click', ()=>{
+  const out = document.createElement('canvas');
+  out.width = canvas.width; out.height = canvas.height;
+  const octx = out.getContext('2d');
+  // flip to match mirror
+  if (C.mirror.checked) { octx.translate(out.width,0); octx.scale(-1,1); }
+  octx.drawImage(video, 0,0, out.width, out.height);
+  octx.drawImage(canvas, 0,0);
+  octx.drawImage(fx, 0,0);
+  if (C.mirror.checked) { octx.setTransform(1,0,0,1,0,0); }
+  const a = document.createElement('a');
+  a.download = `ghislin-xray-${Date.now()}.png`;
+  a.href = out.toDataURL('image/png');
+  a.click();
+});
+
+// Record
+let rec=null, chunks=[];
+$('recBtn').addEventListener('click', ()=>{
+  if (rec && rec.state==='recording') {
+    rec.stop(); return;
+  }
+  const stream = canvas.captureStream(30);
+  // composite video+overlay stream via offscreen draw loop
+  const comp = document.createElement('canvas');
+  comp.width = canvas.width; comp.height = canvas.height;
+  const cctx = comp.getContext('2d');
+  let drawing = true;
+  function drawFrame(){
+    if (!drawing) return;
+    if (C.mirror.checked) { cctx.save(); cctx.translate(comp.width,0); cctx.scale(-1,1); }
+    cctx.drawImage(video,0,0,comp.width,comp.height);
+    if (C.mirror.checked) cctx.restore();
+    cctx.drawImage(canvas,0,0);
+    cctx.drawImage(fx,0,0);
+    requestAnimationFrame(drawFrame);
+  }
+  drawFrame();
+  const cstream = comp.captureStream(30);
+  chunks=[];
+  rec = new MediaRecorder(cstream, { mimeType: 'video/webm;codecs=vp9' });
+  rec.ondataavailable = e => { if (e.data.size>0) chunks.push(e.data); };
+  rec.onstop = ()=>{
+    drawing = false;
+    const blob = new Blob(chunks, {type:'video/webm'});
+    const a = document.createElement('a');
+    a.download = `ghislin-xray-${Date.now()}.webm`;
+    a.href = URL.createObjectURL(blob);
+    a.click();
+    recEl.style.display='none';
+    $('recBtn').textContent='START REC';
+  };
+  rec.start();
+  recEl.style.display='flex';
+  $('recBtn').textContent='STOP REC';
+});
+
+// Boot
+startEl.addEventListener('click', async ()=>{
+  startEl.style.display='none';
+  if (!landmarker) await init();
+  await startCam();
+});
+
+init();
+</script>
+</body>
+</html>
