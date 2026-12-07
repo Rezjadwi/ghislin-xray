@@ -43,7 +43,7 @@
     <div id="fps">00 FPS</div>
     <div id="intro">
       <h2>GHISLIN // STAGE 2</h2>
-      <p>Full body skeleton locked to your pose via MediaPipe. Stand back 1.5 m so head, shoulders, hips and feet are all in frame.</p>
+      <p><b>IMPORTANT:</b> Stand back 2 meters from camera. Your full body (head to feet) must be in frame.</p>
       <button class="big" id="start">START CAMERA</button>
     </div>
   </div>
@@ -67,16 +67,15 @@
       <div class="row"><label>Color</label><input id="color" type="color" value="#ff2a2a"></div>
       <div class="row"><label>Brightness</label><input id="bright" type="range" min="0.3" max="3" step="0.01" value="1.4"></div>
       <div class="row"><label>Feather</label><input id="feather" type="range" min="0" max="1" step="0.01" value="0.25"></div>
-      <div class="row"><label>Reveal skin</label><input id="reveal" type="range" min="0" max="1" step="0.01" value="0.2"></div>
     </div>
 
     <div class="panel">
       <h3>FIT</h3>
       <div class="row"><label>Scale</label><input id="scale" type="range" min="0.5" max="2" step="0.01" value="1"></div>
-      <div class="row"><label>Y offset</label><input id="yoff" type="range" min="-1" max="1" step="0.01" value="0"></div>
+      <div class="row"><label>Y offset</label><input id="yoff" type="range" min="-300" max="300" step="1" value="0"></div>
       <div class="row"><label>Smooth</label><input id="smooth" type="range" min="0.2" max="0.95" step="0.01" value="0.65"></div>
       <div class="row"><label><input type="checkbox" id="mirror" checked> Mirror</label></div>
-      <div class="row"><label><input type="checkbox" id="debug"> Debug pose dots</label></div>
+      <div class="row"><label><input type="checkbox" id="debug"> Debug dots</label></div>
     </div>
 
     <div class="panel">
@@ -87,7 +86,7 @@
       </div>
     </div>
 
-    <p class="small">Stage 2: body bones follow MediaPipe pose landmarks. Head and hand finger-tip detail comes in Stage 3/4.</p>
+    <p class="small">Stage 2: body bones follow MediaPipe pose. Head/hand detail = Stage 3/4.</p>
   </aside>
 </div>
 
@@ -108,14 +107,14 @@ import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@m
 const $ = id => document.getElementById(id);
 const statusEl = $('status'), video = $('video'), fpsEl = $('fps');
 
-const S = { shader:'xray', color:'#ff2a2a', bright:1.4, feather:0.25, reveal:0.2, scale:1, yoff:0, smooth:0.65, mirror:true, debug:false };
-['color','bright','feather','reveal','scale','yoff','smooth'].forEach(k=>$(k).addEventListener('input',e=>{S[k]=k==='color'?e.target.value:parseFloat(e.target.value);applyShader();}));
+const S = { shader:'xray', color:'#ff2a2a', bright:1.4, feather:0.25, scale:1, yoff:0, smooth:0.65, mirror:true, debug:false };
+['color','bright','feather','scale','yoff','smooth'].forEach(k=>$(k).addEventListener('input',e=>{S[k]=k==='color'?e.target.value:parseFloat(e.target.value);applyShader();}));
 $('shader').addEventListener('change',e=>{S.shader=e.target.value;applyShader();});
 $('mirror').addEventListener('change',e=>{S.mirror=e.target.checked;updateMirror();});
 $('debug').addEventListener('change',e=>{S.debug=e.target.checked;});
 function updateMirror(){const t=S.mirror?'scaleX(-1)':'scaleX(1)';video.style.transform=t;$('gl').style.transform=t;}
 
-// Three
+// Three.js setup — orthographic camera matches screen pixels
 let W=640, H=480;
 const canvas = $('gl');
 const renderer = new THREE.WebGLRenderer({canvas, alpha:true, antialias:true});
@@ -123,23 +122,20 @@ renderer.setClearColor(0x000000, 0);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 100);
-camera.position.set(0, 0, 3);
+// Ortho: screen coords 0..W, 0..H (y up), z depth -5000..5000
+const camera = new THREE.OrthographicCamera(0, W, H, 0, -5000, 5000);
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
 const dl = new THREE.DirectionalLight(0xffffff, 0.8);
-dl.position.set(2, 3, 2);
+dl.position.set(0.5, 1, 1);
 scene.add(dl);
-const rl = new THREE.PointLight(0xff2a2a, 1.5, 10);
-rl.position.set(-2, 1, 1);
-scene.add(rl);
 
 // Fresnel shader
 const VERT = `varying vec3 vN; varying vec3 vV;
 void main(){
   vec4 mv = modelViewMatrix * vec4(position,1.0);
   vN = normalize(normalMatrix * normal);
-  vV = normalize(-mv.xyz);
+  vV = normalize(vec3(0.0, 0.0, 1.0));
   gl_Position = projectionMatrix * mv;
 }`;
 const FRAG = `uniform vec3 uColor; uniform float uBright; uniform float uFeather; uniform float uMode;
@@ -168,12 +164,13 @@ void main(){
 let sharedMat = new THREE.ShaderMaterial({
   uniforms:{ uColor:{value:new THREE.Color(S.color)}, uBright:{value:S.bright}, uFeather:{value:S.feather}, uMode:{value:0} },
   vertexShader:VERT, fragmentShader:FRAG,
-  side:THREE.DoubleSide, transparent:true, depthTest:true, depthWrite:false,
+  side:THREE.DoubleSide, transparent:true, depthTest:false, depthWrite:false,
   blending:THREE.AdditiveBlending
 });
 const wireMat = new THREE.MeshBasicMaterial({color:0xff2a2a, wireframe:true});
 
-let skeleton=null, skinnedMeshes=[], bones={};
+let skeleton=null, bones={}, restBoneData={};
+let REF_TORSO_UNITS = 1; // skeleton's own hip->shoulder length in local units
 
 function applyShader(){
   if (!skeleton) return;
@@ -184,28 +181,22 @@ function applyShader(){
   sharedMat.uniforms.uFeather.value = S.feather * 0.75;
   sharedMat.uniforms.uMode.value = mode;
   sharedMat.blending = (mode===1||mode===2) ? THREE.NormalBlending : THREE.AdditiveBlending;
-  sharedMat.depthWrite = (mode===1||mode===2);
-  sharedMat.transparent = mode===0;
+  sharedMat.transparent = mode===0 || mode===3;
   sharedMat.needsUpdate = true;
   skeleton.traverse(n=>{
     if (n.isMesh || n.isSkinnedMesh) n.material = (mode===3) ? wireMat : sharedMat;
   });
 }
 
-// Bone name map for this specific rig (Bip01 standard)
 const BONE_NAMES = {
-  pelvis: 'Bip01_Pelvis_01',
-  spine: 'Bip01_Spine_011', spine1: 'Bip01_Spine1_012', spine2: 'Bip01_Spine2_013', spine4: 'Bip01_Spine4_014',
-  neck: 'Bip01_Neck1_015', head: 'Bip01_Head1_016',
-  lClav: 'Bip01_L_Clavicle_018', lUpArm: 'Bip01_L_UpperArm_019', lForeArm: 'Bip01_L_Forearm_020', lHand: 'Bip01_L_Hand_021',
-  rClav: 'Bip01_R_Clavicle_042', rUpArm: 'Bip01_R_UpperArm_043', rForeArm: 'Bip01_R_Forearm_044', rHand: 'Bip01_R_Hand_045',
-  lThigh: 'Bip01_L_Thigh_02', lCalf: 'Bip01_L_Calf_03', lFoot: 'Bip01_L_Foot_04',
-  rThigh: 'Bip01_R_Thigh_07', rCalf: 'Bip01_R_Calf_00', rFoot: 'Bip01_R_Foot_08',
+  pelvis:'Bip01_Pelvis_01',
+  spine:'Bip01_Spine_011', spine1:'Bip01_Spine1_012', spine2:'Bip01_Spine2_013', spine4:'Bip01_Spine4_014',
+  neck:'Bip01_Neck1_015', head:'Bip01_Head1_016',
+  lClav:'Bip01_L_Clavicle_018', lUpArm:'Bip01_L_UpperArm_019', lForeArm:'Bip01_L_Forearm_020', lHand:'Bip01_L_Hand_021',
+  rClav:'Bip01_R_Clavicle_042', rUpArm:'Bip01_R_UpperArm_043', rForeArm:'Bip01_R_Forearm_044', rHand:'Bip01_R_Hand_045',
+  lThigh:'Bip01_L_Thigh_02', lCalf:'Bip01_L_Calf_03', lFoot:'Bip01_L_Foot_04',
+  rThigh:'Bip01_R_Thigh_07', rCalf:'Bip01_R_Calf_00', rFoot:'Bip01_R_Foot_08',
 };
-
-// Record each bone's rest direction (in parent space)
-const restDirs = {};
-const restLengths = {};
 
 const loader = new GLTFLoader();
 
@@ -214,70 +205,60 @@ async function loadSkeleton(){
   const gltf = await loader.loadAsync('./skeleton.glb');
   const root = gltf.scene;
 
-  // Fit to view
-  const box = new THREE.Box3().setFromObject(root);
-  const size = new THREE.Vector3(); box.getSize(size);
-  const center = new THREE.Vector3(); box.getCenter(center);
-  const maxDim = Math.max(size.x, size.y, size.z);
-  const sc = 1.8 / maxDim;
-  root.scale.setScalar(sc);
-  root.position.sub(center.multiplyScalar(sc));
-
-  // Stop built-in animation if any
-  gltf.animations && gltf.animations.forEach(a => {});
-
+  // Ignore the embedded animation
   scene.add(root);
   skeleton = root;
 
-  // Find all named bones
   root.traverse(n => {
-    if (n.isSkinnedMesh) skinnedMeshes.push(n);
-    if (n.isBone || n.type === 'Bone' || n.name.startsWith('Bip01') || n.name.includes('eff')) {
-      for (const k in BONE_NAMES) {
-        if (n.name === BONE_NAMES[k]) bones[k] = n;
-      }
+    for (const k in BONE_NAMES) {
+      if (n.name === BONE_NAMES[k]) bones[k] = n;
     }
   });
 
-  // Fallback: search by name in all objects
-  if (Object.keys(bones).length < 10) {
-    root.traverse(n => {
-      for (const k in BONE_NAMES) {
-        if (!bones[k] && n.name === BONE_NAMES[k]) bones[k] = n;
-      }
-    });
+  // Reset all bones to T-pose (clear baked rotations from the animated skin)
+  for (const k in bones) {
+    bones[k].quaternion.set(0,0,0,1);
   }
+  skeleton.updateMatrixWorld(true);
 
-  // Record rest pose: for each bone, direction from bone to its first child (in parent space)
+  // Record rest directions and lengths (in parent local space)
   for (const k in bones) {
     const b = bones[k];
-    if (b.children.length > 0 && b.children[0].position.length() > 0.001) {
-      restDirs[k] = b.children[0].position.clone().normalize();
-      restLengths[k] = b.children[0].position.length();
+    let child = null;
+    // find a 'meaningful' child (not an effector-only? just pick first)
+    if (b.children.length > 0) child = b.children[0];
+    if (child && child.position.length() > 1e-6) {
+      restBoneData[k] = {
+        dir: child.position.clone().normalize(),
+        len: child.position.length()
+      };
     } else {
-      restDirs[k] = new THREE.Vector3(0, 1, 0); // fallback
-      restLengths[k] = 0.1;
+      restBoneData[k] = { dir: new THREE.Vector3(0,1,0), len: 0.1 };
     }
   }
 
+  // Compute reference torso length in SKELETON LOCAL UNITS (hip pivot to spine4 world dist in rest pose)
+  bones.pelvis.getWorldPosition(tmpV1);
+  bones.spine4.getWorldPosition(tmpV2);
+  REF_TORSO_UNITS = tmpV1.distanceTo(tmpV2);
+
   applyShader();
-  statusEl.textContent = `OK. Bones mapped: ${Object.keys(bones).length}/${Object.keys(BONE_NAMES).length}`;
-  console.log('Bones found:', Object.keys(bones));
-  console.log('Rest dirs:', restDirs);
+  statusEl.textContent = `BONES: ${Object.keys(bones).length}/${Object.keys(BONE_NAMES).length}. REF_TORSO: ${REF_TORSO_UNITS.toFixed(3)}`;
+  console.log('Bones:', Object.keys(bones));
+  console.log('Rest data:', restBoneData);
 }
 
 function resize(){
   const r = $('stage').getBoundingClientRect();
   W = Math.max(2, Math.round(r.width)); H = Math.max(2, Math.round(r.height));
   renderer.setSize(W, H, false);
-  camera.aspect = W/H;
+  camera.right = W; camera.top = H;
   camera.updateProjectionMatrix();
 }
 new ResizeObserver(resize).observe($('stage'));
 
-// MediaPipe pose
+// MediaPipe
 let poseLM = null, lastTime = -1, latest = null;
-
 async function initMP(){
   statusEl.textContent = 'LOADING MP MODEL';
   const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
@@ -296,171 +277,139 @@ async function startCam(){
   } catch(e) { statusEl.textContent = 'CAMERA DENIED: '+e.message; }
 }
 
-// ===== pose binding =====
-// MediaPipe worldLandmarks: coords in METERS, origin at hip center, x right of subject, y DOWN, z toward camera
-// We convert to Three.js (y up, z toward viewer) by flipping y
-// Each frame: compute WORLD positions, then compute each bone's rotation to point at its child target
-
+// smoothed screen positions (x,y in canvas px, z in depth)
 const smoothed = new Array(33);
 for (let i=0;i<33;i++) smoothed[i] = new THREE.Vector3();
 let hasFrame = false;
 
-function mpToThree(lm){
-  // flip y (MP y points down -> three y points up)
-  return new THREE.Vector3(lm.x, -lm.y, -lm.z);
-}
+const tmpV1 = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3(), tmpV4 = new THREE.Vector3();
+const tmpQ = new THREE.Quaternion();
 
-const tmpQ = new THREE.Quaternion(), tmpV1 = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3();
-const upY = new THREE.Vector3(0,1,0);
-const pmInv = new THREE.Matrix4();
+function aimBone(boneKey, worldTarget){
+  const b = bones[boneKey]; if (!b) return;
+  const rest = restBoneData[boneKey]; if (!rest) return;
 
-function aimBone(bone, worldTargetPos){
-  // rotate bone so its rest-direction (child offset in parent space) points toward worldTargetPos (world space)
-  if (!bone.parent) return;
-  bone.updateWorldMatrix(true, false);
+  b.parent.updateWorldMatrix(true, false);
+  b.updateWorldMatrix(true, false);
 
-  // world position of bone
-  const bp = tmpV1.setFromMatrixPosition(bone.matrixWorld);
-  // desired world direction
-  const worldDir = tmpV2.copy(worldTargetPos).sub(bp).normalize();
-  // transform worldDir into bone's PARENT local space
-  // parentMat * localDir = worldDir  ->  localDir = parentMat^-1 * worldDir  (rotation only, since skeleton parent is root)
-  pmInv.copy(bone.parent.matrixWorld).invert();
-  // extract rotation: use quaternion from parent matrixWorld inverse
+  // world pos of bone
+  const bp = tmpV1.setFromMatrixPosition(b.matrixWorld);
+  // world dir
+  const worldDir = tmpV2.copy(worldTarget).sub(bp);
+  if (worldDir.lengthSq() < 1e-6) return;
+  worldDir.normalize();
+
+  // convert world dir to parent local space (rotation only)
   const parentWorldQ = new THREE.Quaternion();
-  bone.parent.getWorldQuaternion(parentWorldQ);
-  const localDir = worldDir.clone().applyQuaternion(parentWorldQ.clone().invert());
+  b.parent.getWorldQuaternion(parentWorldQ);
+  const localDir = worldDir.applyQuaternion(parentWorldQ.invert());
 
-  // now compute quaternion rotating restDir -> localDir
-  const rest = restDirs[bone.userData._mapKey];
-  if (!rest) return;
-  tmpQ.setFromUnitVectors(rest, localDir);
-  bone.quaternion.copy(tmpQ);
+  tmpQ.setFromUnitVectors(rest.dir, localDir);
+  b.quaternion.copy(tmpQ);
 }
 
-// Hook the mapping key onto bones so aimBone can find rest dir
-function tagBones(){
-  for (const k in bones) bones[k].userData._mapKey = k;
-}
-
-// Pose update entry
-function updatePose(lm){
-  // smooth all 33 landmarks
+function updatePose(landmarks, worldLandmarks){
+  // landmarks: x,y in [0,1] normalized screen; z = depth relative to hips (meters, smaller=closer to camera in MP)
+  // We build screen positions in canvas pixels: y flipped (MP y goes down)
   const alpha = 1 - S.smooth;
   for (let i=0;i<33;i++){
-    const p = lm[i];
+    const p = landmarks[i];
     if (!p) continue;
-    const v = mpToThree(p);
-    if (!hasFrame) smoothed[i].copy(v);
-    else smoothed[i].lerp(v, alpha);
+    // z: use worldLandmarks z (meters) scaled - we project depth into pixel-equivalent scale
+    const wz = worldLandmarks && worldLandmarks[i] ? -worldLandmarks[i].z * W * 0.5 : 0;
+    tmpV1.set(p.x * W, (1 - p.y) * H, wz);
+    if (!hasFrame) smoothed[i].copy(tmpV1);
+    else smoothed[i].lerp(tmpV1, alpha);
   }
   hasFrame = true;
 
   if (!bones.pelvis) return;
 
-  // === Place skeleton root ===
-  // Hip center in world
-  const hipMid = tmpV1.copy(smoothed[23]).add(smoothed[24]).multiplyScalar(0.5);
-  // Shoulder center
-  const shMid = tmpV2.copy(smoothed[11]).add(smoothed[12]).multiplyScalar(0.5);
+  // === Place skeleton root at midhip in screen px ===
+  const midhip = tmpV1.copy(smoothed[23]).add(smoothed[24]).multiplyScalar(0.5);
+  const midsh = tmpV2.copy(smoothed[11]).add(smoothed[12]).multiplyScalar(0.5);
 
-  // Measure user height estimate (shoulder->hip) to scale skeleton
-  const torsoLen = hipMid.distanceTo(shMid);
-  // Ref skeleton: pelvis to spine4 bone chain approx length
-  // Use scale factor so skeleton matches user
-  const refTorso = 0.38; // rough proportion of unit-height skeleton
-  const targetScale = (torsoLen / refTorso) * S.scale;
+  const torsoLenPx = midhip.distanceTo(midsh);
+  if (torsoLenPx < 10) return; // no good detection yet
 
-  skeleton.scale.setScalar(targetScale);
-  // Position skeleton: put hip at hipMid
-  skeleton.position.set(hipMid.x, hipMid.y + S.yoff, hipMid.z);
+  // scale: skeleton local torso units -> screen px
+  const scl = (torsoLenPx / REF_TORSO_UNITS) * S.scale;
+  skeleton.scale.setScalar(scl);
+  skeleton.position.set(midhip.x, midhip.y + S.yoff, midhip.z);
 
-  // Rotate root pelvis to face camera: use hips vector (24 - 23) and shoulders vector (12 - 11)
-  const hipVec = tmpV3.copy(smoothed[24]).sub(smoothed[23]); // from L hip to R hip (user's left to right)
-  const spineVec = tmpV1.copy(shMid).sub(hipMid); // hip to shoulder (up)
-  // right axis = hipVec normalized
-  const rightAxis = hipVec.clone().normalize();
-  const upAxis = spineVec.clone().normalize();
+  // root orientation: right axis = L hip -> R hip (user's left to right)
+  // MediaPipe landmark 23 = user's LEFT hip. landmark 24 = RIGHT hip.
+  // In screen space (unmirrored canvas), user's left is on right side of screen.
+  // With mirror ON, canvas is flipped so user's left is on left. Our math works in canvas coords, so use raw landmarks.
+  const rightAxis = tmpV3.copy(smoothed[24]).sub(smoothed[23]).normalize();
+  const upAxis = tmpV4.copy(midsh).sub(midhip).normalize();
   const forwardAxis = new THREE.Vector3().crossVectors(rightAxis, upAxis).normalize();
-  // orthogonalize
   const upFixed = new THREE.Vector3().crossVectors(forwardAxis, rightAxis).normalize();
   const rootMat = new THREE.Matrix4().makeBasis(rightAxis, upFixed, forwardAxis);
-  const rootQuat = new THREE.Quaternion().setFromRotationMatrix(rootMat);
-  skeleton.quaternion.copy(rootQuat);
-  // Pelvis is inside skeleton, which already rotates with root. Zero-out pelvis local rotation so it matches root.
-  bones.pelvis.quaternion.set(0,0,0,1);
+  skeleton.quaternion.setFromRotationMatrix(rootMat);
 
+  // reset pelvis local rotation so it aligns with root
+  bones.pelvis.quaternion.set(0,0,0,1);
   skeleton.updateMatrixWorld(true);
 
-  // === Aim each bone at its target MediaPipe landmark ===
-  // mapping: bone -> target landmark index
+  // === Aim bones ===
+  // IMPORTANT: targets are in world space (same coord system as scene)
   const aims = [
-    ['lUpArm', 13],   // L upper arm aims at L elbow
-    ['lForeArm', 15], // L forearm aims at L wrist
-    ['rUpArm', 14],
-    ['rForeArm', 16],
-    ['lThigh', 25],   // L thigh aims at L knee
-    ['lCalf', 27],    // L calf aims at L ankle
-    ['rThigh', 26],
-    ['rCalf', 28],
-    ['lFoot', 31],    // L foot aims at L foot index
-    ['rFoot', 32],
-    ['spine', 11],    // spine bones: aim toward shoulders (approx)
+    // arms
+    ['lClav', smoothed[11]],
+    ['lUpArm', smoothed[13]],
+    ['lForeArm', smoothed[15]],
+    ['rClav', smoothed[12]],
+    ['rUpArm', smoothed[14]],
+    ['rForeArm', smoothed[16]],
+    // legs
+    ['lThigh', smoothed[25]],
+    ['lCalf', smoothed[27]],
+    ['lFoot', smoothed[31]],
+    ['rThigh', smoothed[26]],
+    ['rCalf', smoothed[28]],
+    ['rFoot', smoothed[32]],
+    // spine chain: aim toward shoulder midpoint
+    ['spine', midsh],
+    ['spine1', midsh],
+    ['spine2', midsh],
+    ['spine4', midsh],
+    // head
+    ['neck', smoothed[0]],
+    ['head', smoothed[0]],
   ];
 
-  for (const [boneKey, lmIdx] of aims){
-    const b = bones[boneKey]; if (!b) continue;
-    aimBone(b, smoothed[lmIdx]);
+  for (const [k, target] of aims){
+    aimBone(k, target);
   }
-
-  // Head: aim from neck toward nose
-  if (bones.head && bones.neck){
-    aimBone(bones.head, smoothed[0]);
-  }
-
-  // Spine chain: distribute shoulder aim across spine1/2/4
-  if (bones.spine1) aimBone(bones.spine1, shMid);
-  if (bones.spine2) aimBone(bones.spine2, shMid);
-  if (bones.spine4) aimBone(bones.spine4, shMid);
-
-  // Clavicles
-  if (bones.lClav) aimBone(bones.lClav, smoothed[11]);
-  if (bones.rClav) aimBone(bones.rClav, smoothed[12]);
 }
 
-// Debug dots overlay
-const debugGeom = new THREE.SphereGeometry(0.025, 8, 6);
+// Debug dots
+const debugGeom = new THREE.SphereGeometry(5, 10, 8);
 const debugMat = new THREE.MeshBasicMaterial({color:0x00ff00});
 const debugDots = [];
 for (let i=0;i<33;i++){
-  const m = new THREE.Mesh(debugGeom, debugMat);
-  m.visible = false;
-  scene.add(m);
-  debugDots.push(m);
+  const m = new THREE.Mesh(debugGeom, debugMat); m.visible = false; scene.add(m); debugDots.push(m);
 }
 
 let frames=0, fpsAt=performance.now();
-async function loop(){
+function loop(){
   const now = performance.now();
   if (video.currentTime !== lastTime && video.readyState >= 2){
     lastTime = video.currentTime;
-    try {
-      latest = poseLM.detectForVideo(video, now);
-    } catch(e) {}
-    if (latest && latest.worldLandmarks && latest.worldLandmarks[0]){
-      updatePose(latest.worldLandmarks[0]);
+    try { latest = poseLM.detectForVideo(video, now); } catch(e){}
+    if (latest && latest.landmarks && latest.landmarks[0]){
+      updatePose(latest.landmarks[0], latest.worldLandmarks && latest.worldLandmarks[0]);
     }
   }
 
-  // debug dots
   for (let i=0;i<33;i++){
     const d = debugDots[i];
-    if (S.debug && hasFrame){
-      d.visible = true;
-      d.position.copy(smoothed[i]);
-    } else d.visible = false;
+    if (S.debug && hasFrame){ d.visible = true; d.position.copy(smoothed[i]); }
+    else d.visible = false;
   }
 
+  renderer.clear();
   renderer.render(scene, camera);
   frames++;
   if (now - fpsAt > 500){ const fps = Math.round(frames*1000/(now-fpsAt)); fpsEl.textContent = String(fps).padStart(2,'0')+' FPS'; frames=0; fpsAt=now; }
@@ -472,11 +421,8 @@ $('snap').addEventListener('click', ()=>{
   const out = document.createElement('canvas'); out.width=W; out.height=H;
   const ctx = out.getContext('2d');
   if (S.mirror){ ctx.translate(W,0); ctx.scale(-1,1); }
-  ctx.drawImage(video,0,0,W,H);
-  ctx.drawImage(canvas,0,0);
-  const a = document.createElement('a');
-  a.download = `ghislin-xray-${Date.now()}.png`;
-  a.href = out.toDataURL('image/png'); a.click();
+  ctx.drawImage(video,0,0,W,H); ctx.drawImage(canvas,0,0);
+  const a = document.createElement('a'); a.download = `ghislin-xray-${Date.now()}.png`; a.href = out.toDataURL('image/png'); a.click();
 });
 let rec=null, chunks=[];
 $('recBtn').addEventListener('click', ()=>{
@@ -484,28 +430,18 @@ $('recBtn').addEventListener('click', ()=>{
   const comp = document.createElement('canvas'); comp.width=W; comp.height=H;
   const cctx = comp.getContext('2d');
   let drawing=true;
-  (function df(){
-    if(!drawing)return;
-    if(S.mirror){cctx.save();cctx.translate(W,0);cctx.scale(-1,1);}
-    cctx.drawImage(video,0,0,W,H);
-    if(S.mirror)cctx.restore();
-    cctx.drawImage(canvas,0,0);
-    requestAnimationFrame(df);
-  })();
+  (function df(){ if(!drawing)return; if(S.mirror){cctx.save();cctx.translate(W,0);cctx.scale(-1,1);} cctx.drawImage(video,0,0,W,H); if(S.mirror)cctx.restore(); cctx.drawImage(canvas,0,0); requestAnimationFrame(df); })();
   const stream = comp.captureStream(30);
-  chunks=[];
-  rec = new MediaRecorder(stream, {mimeType:'video/webm;codecs=vp9'});
+  chunks=[]; rec = new MediaRecorder(stream, {mimeType:'video/webm;codecs=vp9'});
   rec.ondataavailable = e => { if (e.data.size>0) chunks.push(e.data); };
   rec.onstop = ()=>{ drawing=false; const blob = new Blob(chunks,{type:'video/webm'}); const a=document.createElement('a'); a.download=`ghislin-xray-${Date.now()}.webm`; a.href=URL.createObjectURL(blob); a.click(); $('recBtn').textContent='REC'; };
   rec.start(); $('recBtn').textContent='STOP';
 });
 
-// boot
 $('start').addEventListener('click', async ()=>{
   $('intro').style.display='none';
   statusEl.textContent = 'INIT';
   await loadSkeleton();
-  tagBones();
   await initMP();
   await startCam();
 });
