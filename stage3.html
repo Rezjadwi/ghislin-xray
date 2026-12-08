@@ -400,53 +400,43 @@ function renderUpperBody(){
 function renderHeadOnly(){
   resetAllBones();
 
-  // use FaceLandmarker landmarks for precision; fallback to pose head/ear landmarks
-  let center, width, up, right;
+  // Use dedicated vectors to avoid pointer aliasing
+  const faceCenter = new THREE.Vector3();
+  let faceWidth = 0;
+
   if (hasFace) {
-    // 10 = forehead top, 152 = chin, 234 = left ear, 454 = right ear
     const top = sFace[10], chin = sFace[152], lEar = sFace[234], rEar = sFace[454];
-    center = tmpV1.copy(top).add(chin).multiplyScalar(0.5);
-    width = lEar.distanceTo(rEar);
-    up = tmpV2.copy(top).sub(chin).normalize();
-    right = tmpV3.copy(rEar).sub(lEar).normalize();
-  } else if (hasPose) {
-    const lE = sPose[7], rE = sPose[8], n = sPose[0];
-    center = tmpV1.copy(n);
-    width = lE.distanceTo(rE);
-    up = new THREE.Vector3(0, 1, 0);
-    right = tmpV3.copy(rE).sub(lE).normalize();
+    faceCenter.copy(top).add(chin).multiplyScalar(0.5);
+    faceWidth = lEar.distanceTo(rEar);
+  } else if (hasPose && vis[7] > 0.3 && vis[8] > 0.3) {
+    const lE = sPose[7], rE = sPose[8];
+    faceCenter.copy(lE).add(rE).multiplyScalar(0.5);
+    faceWidth = lE.distanceTo(rE);
   } else return;
 
-  if (width < 10) return;
+  if (faceWidth < 10) return;
 
-  // Position skeleton so HEAD BONE lands at face center
-  // Skeleton's head bone is at offset from pelvis. We need to place skeleton root (pelvis) so head ends up at `center`.
-  // Shortcut: scale skeleton so head bone width maps to face width, position by offset.
+  // Keep skeleton upright, no rotation in head mode (face tilts not followed yet)
+  skeleton.quaternion.set(0, 0, 0, 1);
+  bones.pelvis.quaternion.set(0, 0, 0, 1);
 
-  // reference: head width in skeleton local units — approximate as 2x neck-head length
-  const REF_HEAD_WIDTH = REF_HEAD_UNITS * 1.8;
-  const scl = (width / REF_HEAD_WIDTH) * S.scale;
+  // Scale: skeleton's shoulder width ~ 2.5x face width anatomically
+  // So face_width = shoulder_width_in_skeleton * scl / 2.5
+  // scl = face_width * 2.5 / REF_SHOULDER_UNITS
+  const scl = (faceWidth * 2.5 / REF_SHOULDER_UNITS) * S.scale;
   skeleton.scale.setScalar(scl);
 
-  // compute where head bone would be if pelvis at origin, then translate
+  // Position pelvis at origin, measure head bone world pos, then translate
   skeleton.position.set(0, 0, 0);
-  skeleton.quaternion.set(0,0,0,1);
-  bones.pelvis.quaternion.set(0,0,0,1);
   skeleton.updateMatrixWorld(true);
-  bones.head.getWorldPosition(tmpV4); // where head bone is now, in world coords (origin at 0,0,0 for pelvis)
-  // We need skeleton.position such that bones.head.worldPos = center
-  skeleton.position.set(center.x - tmpV4.x, center.y + S.yoff - tmpV4.y, center.z - tmpV4.z);
+  const headRelPos = new THREE.Vector3();
+  bones.head.getWorldPosition(headRelPos);
 
-  // orient skeleton: right axis = face right, up = face up
-  const forwardAxis = new THREE.Vector3().crossVectors(right, up).normalize();
-  const upFixed = new THREE.Vector3().crossVectors(forwardAxis, right).normalize();
-  const rootMat = new THREE.Matrix4().makeBasis(right, upFixed, forwardAxis);
-  skeleton.quaternion.setFromRotationMatrix(rootMat);
-  // recompute head position after rotation, re-translate
-  skeleton.updateMatrixWorld(true);
-  bones.head.getWorldPosition(tmpV4);
-  skeleton.position.add(tmpV1.copy(center).sub(tmpV4));
-  skeleton.position.y += S.yoff;
+  skeleton.position.set(
+    faceCenter.x - headRelPos.x,
+    faceCenter.y - headRelPos.y + S.yoff,
+    faceCenter.z - headRelPos.z
+  );
   skeleton.updateMatrixWorld(true);
 }
 
