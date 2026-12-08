@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>GHISLIN // STAGE 3 - ADAPTIVE</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { background:#05070c; color:#eef1f8; font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; overflow:hidden; height:100%; }
+  .wrap { display:flex; height:100vh; }
+  .stage { flex:1; position:relative; overflow:hidden; background:#000; }
+  .stage video, .stage canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  #video { object-fit:cover; transform:scaleX(-1); }
+  #gl { transform:scaleX(-1); pointer-events:none; }
+  aside { width:260px; background:#0a0f18; border-left:1px solid #262d42; padding:12px; overflow-y:auto; }
+  h1 { font-size:14px; letter-spacing:.3em; color:#ff2a2a; font-weight:800; margin-bottom:4px; }
+  h2 { font-size:10px; letter-spacing:.2em; color:#8b95b2; margin-bottom:12px; }
+  .panel { background:#141926; border:1px solid #262d42; border-radius:8px; padding:10px 12px; margin-bottom:8px; }
+  .panel h3 { font-size:10px; letter-spacing:.2em; color:#ff2a2a; margin-bottom:7px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:5px 0; font-size:12px; }
+  .row input[type=range] { flex:1; max-width:55%; accent-color:#ff2a2a; }
+  .row select { flex:1; max-width:55%; background:#0b0f18; color:#eef1f8; border:1px solid #262d42; padding:3px 6px; font:inherit; font-size:11px; }
+  .row input[type=color] { width:30px; height:20px; border:none; padding:0; background:none; }
+  button.big { font:inherit; font-weight:700; font-size:15px; color:#000; background:#ff2a2a; border:0; border-radius:8px; padding:12px 20px; cursor:pointer; letter-spacing:.1em; }
+  #status { font-size:11px; color:#8b95b2; letter-spacing:.1em; }
+  #mode { font-size:10px; letter-spacing:.2em; color:#ff2a2a; margin-top:4px; }
+  #fps { position:absolute; top:8px; right:8px; z-index:5; font:11px/1 ui-monospace,monospace; color:#ff2a2a; letter-spacing:.2em; background:rgba(0,0,0,.5); padding:4px 8px; border-radius:4px; }
+  #badge { position:absolute; top:8px; left:8px; z-index:5; font:10px ui-monospace,monospace; color:#fff; background:rgba(255,42,42,.6); padding:4px 8px; border-radius:4px; letter-spacing:.15em; }
+  #intro { position:absolute; inset:0; z-index:20; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; text-align:center; padding:24px; background:rgba(0,0,0,.95); }
+  #intro h2 { font-size:28px; letter-spacing:.3em; color:#ff2a2a; font-weight:800; margin:0; }
+  #intro p { margin:0; color:#8b95b2; max-width:50ch; font-size:13px; }
+  .small { font-size:10px; color:#8b95b2; line-height:1.4; }
+  .btns { display:flex; gap:6px; }
+  .btns button { flex:1; background:#0b0f18; color:#eef1f8; border:1px solid #262d42; border-radius:6px; padding:7px; font:inherit; font-size:11px; cursor:pointer; letter-spacing:.08em; }
+  .btns button:hover { background:#ff2a2a; color:#000; border-color:#ff2a2a; }
+  @media (max-width:800px) { .wrap { flex-direction:column; } aside { width:100%; max-height:40vh; } .stage { height:60vh; } }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div class="stage" id="stage">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="gl"></canvas>
+    <div id="fps">00 FPS</div>
+    <div id="badge">—</div>
+    <div id="intro">
+      <h2>GHISLIN // STAGE 3</h2>
+      <p>Adaptive. Close-up: head only. Mid shot: upper body. Wide: full body. Auto switches.</p>
+      <button class="big" id="start">START CAMERA</button>
+    </div>
+  </div>
+
+  <aside>
+    <h1>GHISLIN</h1>
+    <h2>STAGE 3 // ADAPTIVE</h2>
+    <div class="panel">
+      <div id="status">Click START CAMERA</div>
+      <div id="mode">MODE: —</div>
+    </div>
+
+    <div class="panel">
+      <h3>LOOK</h3>
+      <div class="row"><label>Shader</label>
+        <select id="shader">
+          <option value="xray">X-Ray</option>
+          <option value="solid">Solid</option>
+          <option value="gore">Gore</option>
+          <option value="wire">Wireframe</option>
+        </select>
+      </div>
+      <div class="row"><label>Color</label><input id="color" type="color" value="#ff2a2a"></div>
+      <div class="row"><label>Brightness</label><input id="bright" type="range" min="0.3" max="3" step="0.01" value="1.4"></div>
+      <div class="row"><label>Feather</label><input id="feather" type="range" min="0" max="1" step="0.01" value="0.25"></div>
+    </div>
+
+    <div class="panel">
+      <h3>FIT</h3>
+      <div class="row"><label>Scale</label><input id="scale" type="range" min="0.5" max="2" step="0.01" value="1"></div>
+      <div class="row"><label>Y offset</label><input id="yoff" type="range" min="-300" max="300" step="1" value="0"></div>
+      <div class="row"><label>Smooth</label><input id="smooth" type="range" min="0.2" max="0.95" step="0.01" value="0.65"></div>
+      <div class="row"><label><input type="checkbox" id="mirror" checked> Mirror</label></div>
+      <div class="row"><label><input type="checkbox" id="debug"> Debug dots</label></div>
+      <div class="row"><label><input type="checkbox" id="forcemode"> Lock mode</label>
+        <select id="lockmode" style="max-width:55%" disabled>
+          <option value="auto">Auto</option>
+          <option value="head">Head only</option>
+          <option value="upper">Upper body</option>
+          <option value="full">Full body</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>CAPTURE</h3>
+      <div class="btns">
+        <button id="snap">SNAP</button>
+        <button id="recBtn">REC</button>
+      </div>
+    </div>
+
+    <p class="small">Auto mode switches based on pose visibility: hip visible = full body, shoulder visible = upper body, else head.</p>
+  </aside>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { PoseLandmarker, FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const $ = id => document.getElementById(id);
+const statusEl = $('status'), video = $('video'), fpsEl = $('fps'), modeEl = $('mode'), badgeEl = $('badge');
+
+const S = { shader:'xray', color:'#ff2a2a', bright:1.4, feather:0.25, scale:1, yoff:0, smooth:0.65, mirror:true, debug:false, forcemode:false, lockmode:'auto' };
+['color','bright','feather','scale','yoff','smooth'].forEach(k=>$(k).addEventListener('input',e=>{S[k]=k==='color'?e.target.value:parseFloat(e.target.value);applyShader();}));
+$('shader').addEventListener('change',e=>{S.shader=e.target.value;applyShader();});
+$('mirror').addEventListener('change',e=>{S.mirror=e.target.checked;updateMirror();});
+$('debug').addEventListener('change',e=>{S.debug=e.target.checked;});
+$('forcemode').addEventListener('change',e=>{S.forcemode=e.target.checked;$('lockmode').disabled=!S.forcemode;});
+$('lockmode').addEventListener('change',e=>{S.lockmode=e.target.value;});
+function updateMirror(){const t=S.mirror?'scaleX(-1)':'scaleX(1)';video.style.transform=t;$('gl').style.transform=t;}
+
+// Three.js
+let W=640, H=480;
+const canvas = $('gl');
+const renderer = new THREE.WebGLRenderer({canvas, alpha:true, antialias:true});
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(0, W, H, 0, -5000, 5000);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+const dl = new THREE.DirectionalLight(0xffffff, 0.8);
+dl.position.set(0.5, 1, 1); scene.add(dl);
+
+// Shader
+const VERT = `varying vec3 vN; varying vec3 vV;
+void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = vec3(0.0,0.0,1.0); gl_Position = projectionMatrix * mv; }`;
+const FRAG = `uniform vec3 uColor; uniform float uBright; uniform float uFeather; uniform float uMode;
+varying vec3 vN; varying vec3 vV;
+void main(){
+  vec3 n = normalize(vN); float ndv = abs(dot(n, normalize(vV)));
+  float soft = uFeather>0.001 ? smoothstep(0.0, uFeather, ndv) : 1.0;
+  if (uMode > 2.5) { gl_FragColor = vec4(uColor, 1.0); }
+  else if (uMode > 1.5) { float d = max(dot(n, normalize(vec3(0.3,0.5,0.8))), 0.0); float rim = pow(1.0-ndv, 2.0); vec3 col = vec3(0.6,0.0,0.0)*(0.3+0.5*d) + vec3(1.0,0.1,0.1)*rim*0.9; gl_FragColor = vec4(col*uBright, 1.0); }
+  else if (uMode > 0.5) { float d = max(dot(n, normalize(vec3(0.3,0.5,0.8))), 0.0); float rim = pow(1.0-ndv, 2.5); gl_FragColor = vec4(uColor*(0.3+0.75*d)*uBright + vec3(0.3)*rim, 1.0); }
+  else { float rim = pow(1.0-ndv, 2.1); float a = clamp((0.04 + 0.95*rim) * uBright, 0.0, 1.0); gl_FragColor = vec4(uColor, a * soft); }
+}`;
+let sharedMat = new THREE.ShaderMaterial({ uniforms:{uColor:{value:new THREE.Color(S.color)},uBright:{value:S.bright},uFeather:{value:S.feather},uMode:{value:0}}, vertexShader:VERT, fragmentShader:FRAG, side:THREE.DoubleSide, transparent:true, depthTest:false, depthWrite:false, blending:THREE.AdditiveBlending });
+const wireMat = new THREE.MeshBasicMaterial({color:0xff2a2a, wireframe:true});
+
+let skeleton=null, bones={}, restBoneData={};
+let REF_TORSO_UNITS = 1, REF_SHOULDER_UNITS = 1, REF_HEAD_UNITS = 1;
+let skinnedMeshes = [];
+
+function applyShader(){
+  if (!skeleton) return;
+  const modes = {xray:0, solid:1, gore:2, wire:3};
+  const mode = modes[S.shader];
+  sharedMat.uniforms.uColor.value.set(S.color);
+  sharedMat.uniforms.uBright.value = S.bright;
+  sharedMat.uniforms.uFeather.value = S.feather * 0.75;
+  sharedMat.uniforms.uMode.value = mode;
+  sharedMat.blending = (mode===1||mode===2) ? THREE.NormalBlending : THREE.AdditiveBlending;
+  sharedMat.transparent = mode===0 || mode===3;
+  sharedMat.needsUpdate = true;
+  skeleton.traverse(n=>{ if (n.isMesh || n.isSkinnedMesh) n.material = (mode===3) ? wireMat : sharedMat; });
+}
+
+const BONE_NAMES = {
+  pelvis:'Bip01_Pelvis_01',
+  spine:'Bip01_Spine_011', spine1:'Bip01_Spine1_012', spine2:'Bip01_Spine2_013', spine4:'Bip01_Spine4_014',
+  neck:'Bip01_Neck1_015', head:'Bip01_Head1_016',
+  lClav:'Bip01_L_Clavicle_018', lUpArm:'Bip01_L_UpperArm_019', lForeArm:'Bip01_L_Forearm_020', lHand:'Bip01_L_Hand_021',
+  rClav:'Bip01_R_Clavicle_042', rUpArm:'Bip01_R_UpperArm_043', rForeArm:'Bip01_R_Forearm_044', rHand:'Bip01_R_Hand_045',
+  lThigh:'Bip01_L_Thigh_02', lCalf:'Bip01_L_Calf_03', lFoot:'Bip01_L_Foot_04',
+  rThigh:'Bip01_R_Thigh_07', rCalf:'Bip01_R_Calf_00', rFoot:'Bip01_R_Foot_08',
+};
+
+const loader = new GLTFLoader();
+const tmpV1=new THREE.Vector3(), tmpV2=new THREE.Vector3(), tmpV3=new THREE.Vector3(), tmpV4=new THREE.Vector3();
+const tmpQ=new THREE.Quaternion();
+
+async function loadSkeleton(){
+  statusEl.textContent = 'LOADING skeleton.glb';
+  const gltf = await loader.loadAsync('./skeleton.glb');
+  const root = gltf.scene;
+  scene.add(root);
+  skeleton = root;
+
+  root.traverse(n => {
+    if (n.isSkinnedMesh) skinnedMeshes.push(n);
+    for (const k in BONE_NAMES) if (n.name === BONE_NAMES[k]) bones[k] = n;
+  });
+  for (const k in bones) bones[k].quaternion.set(0,0,0,1);
+  skeleton.updateMatrixWorld(true);
+
+  for (const k in bones) {
+    const b = bones[k];
+    const child = b.children[0];
+    if (child && child.position.length() > 1e-6) {
+      restBoneData[k] = { dir: child.position.clone().normalize(), len: child.position.length() };
+    } else {
+      restBoneData[k] = { dir: new THREE.Vector3(0,1,0), len: 0.1 };
+    }
+  }
+
+  bones.pelvis.getWorldPosition(tmpV1);
+  bones.spine4.getWorldPosition(tmpV2);
+  REF_TORSO_UNITS = tmpV1.distanceTo(tmpV2);
+  bones.lClav.getWorldPosition(tmpV1);
+  bones.rClav.getWorldPosition(tmpV2);
+  REF_SHOULDER_UNITS = tmpV1.distanceTo(tmpV2);
+  bones.neck.getWorldPosition(tmpV1);
+  bones.head.getWorldPosition(tmpV2);
+  REF_HEAD_UNITS = tmpV1.distanceTo(tmpV2);
+
+  applyShader();
+  statusEl.textContent = `BONES: ${Object.keys(bones).length}. torso=${REF_TORSO_UNITS.toFixed(3)} sh=${REF_SHOULDER_UNITS.toFixed(3)} head=${REF_HEAD_UNITS.toFixed(3)}`;
+}
+
+function resize(){
+  const r = $('stage').getBoundingClientRect();
+  W = Math.max(2, Math.round(r.width)); H = Math.max(2, Math.round(r.height));
+  renderer.setSize(W, H, false);
+  camera.right = W; camera.top = H;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe($('stage'));
+
+// MediaPipe
+let poseLM=null, faceLM=null, lastTime=-1, latestPose=null, latestFace=null;
+
+async function initMP(){
+  statusEl.textContent = 'LOADING MP MODELS';
+  const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  poseLM = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions:{ modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task", delegate:"GPU" },
+    runningMode:"VIDEO", numPoses:1, minPoseDetectionConfidence:0.4, minTrackingConfidence:0.4
+  });
+  faceLM = await FaceLandmarker.createFromOptions(vision, {
+    baseOptions:{ modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task", delegate:"GPU" },
+    runningMode:"VIDEO", numFaces:1, outputFacialTransformationMatrixes:false
+  });
+}
+
+async function startCam(){
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video:{facingMode:'user', width:{ideal:1280}, height:{ideal:960}}, audio:false });
+    video.srcObject = stream; await video.play(); resize();
+    statusEl.textContent = 'TRACKING';
+    loop();
+  } catch(e) { statusEl.textContent = 'CAMERA DENIED: '+e.message; }
+}
+
+// smoothed positions
+const sPose = new Array(33); for (let i=0;i<33;i++) sPose[i] = new THREE.Vector3();
+const sFace = new Array(478); for (let i=0;i<478;i++) sFace[i] = new THREE.Vector3();
+let hasPose=false, hasFace=false;
+const vis = new Float32Array(33); // smoothed visibility per landmark
+
+function aimBone(boneKey, worldTarget){
+  const b = bones[boneKey]; if (!b) return;
+  const rest = restBoneData[boneKey]; if (!rest) return;
+  b.parent.updateWorldMatrix(true, false);
+  b.updateWorldMatrix(true, false);
+  const bp = tmpV1.setFromMatrixPosition(b.matrixWorld);
+  const worldDir = tmpV2.copy(worldTarget).sub(bp);
+  if (worldDir.lengthSq() < 1e-6) return;
+  worldDir.normalize();
+  const parentWorldQ = new THREE.Quaternion();
+  b.parent.getWorldQuaternion(parentWorldQ);
+  const localDir = worldDir.applyQuaternion(parentWorldQ.invert());
+  tmpQ.setFromUnitVectors(rest.dir, localDir);
+  b.quaternion.copy(tmpQ);
+}
+
+function resetAllBones(){
+  for (const k in bones) bones[k].quaternion.set(0,0,0,1);
+}
+
+function updateTracking(landmarks, worldLandmarks, faceLandmarks){
+  const alpha = 1 - S.smooth;
+
+  // pose smoothing + visibility
+  if (landmarks) {
+    for (let i=0;i<33;i++){
+      const p = landmarks[i];
+      if (!p) continue;
+      const wz = worldLandmarks && worldLandmarks[i] ? -worldLandmarks[i].z * W * 0.5 : 0;
+      tmpV1.set(p.x * W, (1 - p.y) * H, wz);
+      if (!hasPose) sPose[i].copy(tmpV1); else sPose[i].lerp(tmpV1, alpha);
+      vis[i] = vis[i] + ((p.visibility || 0) - vis[i]) * alpha;
+    }
+    hasPose = true;
+  }
+  if (faceLandmarks) {
+    for (let i=0;i<faceLandmarks.length;i++){
+      const p = faceLandmarks[i];
+      tmpV1.set(p.x * W, (1 - p.y) * H, (p.z||0) * -W * 0.3);
+      if (!hasFace) sFace[i].copy(tmpV1); else sFace[i].lerp(tmpV1, alpha);
+    }
+    hasFace = true;
+  }
+
+  if (!bones.pelvis) return;
+
+  // === decide mode ===
+  const hipVis = (vis[23] + vis[24]) / 2;
+  const kneeVis = (vis[25] + vis[26]) / 2;
+  const shVis = (vis[11] + vis[12]) / 2;
+
+  let mode;
+  if (S.forcemode && S.lockmode !== 'auto') mode = S.lockmode;
+  else if (hipVis > 0.5 && kneeVis > 0.3) mode = 'full';
+  else if (shVis > 0.5 && hipVis > 0.4) mode = 'upper';
+  else if (hasFace || shVis > 0.3) mode = 'head';
+  else { badgeEl.textContent = 'NO SIGNAL'; return; }
+
+  modeEl.textContent = 'MODE: ' + mode.toUpperCase() + ` [hip:${hipVis.toFixed(2)} sh:${shVis.toFixed(2)}]`;
+  badgeEl.textContent = mode.toUpperCase();
+
+  if (mode === 'full') renderFullBody();
+  else if (mode === 'upper') renderUpperBody();
+  else renderHeadOnly();
+}
+
+function renderFullBody(){
+  resetAllBones();
+  const midhip = tmpV1.copy(sPose[23]).add(sPose[24]).multiplyScalar(0.5);
+  const midsh = tmpV2.copy(sPose[11]).add(sPose[12]).multiplyScalar(0.5);
+  const torsoLenPx = midhip.distanceTo(midsh);
+  if (torsoLenPx < 10) return;
+
+  const scl = (torsoLenPx / REF_TORSO_UNITS) * S.scale;
+  skeleton.scale.setScalar(scl);
+  skeleton.position.set(midhip.x, midhip.y + S.yoff, midhip.z);
+
+  const rightAxis = tmpV3.copy(sPose[24]).sub(sPose[23]).normalize();
+  const upAxis = tmpV4.copy(midsh).sub(midhip).normalize();
+  const forwardAxis = new THREE.Vector3().crossVectors(rightAxis, upAxis).normalize();
+  const upFixed = new THREE.Vector3().crossVectors(forwardAxis, rightAxis).normalize();
+  const rootMat = new THREE.Matrix4().makeBasis(rightAxis, upFixed, forwardAxis);
+  skeleton.quaternion.setFromRotationMatrix(rootMat);
+  bones.pelvis.quaternion.set(0,0,0,1);
+  skeleton.updateMatrixWorld(true);
+
+  const aims = [
+    ['lClav', sPose[11]], ['lUpArm', sPose[13]], ['lForeArm', sPose[15]],
+    ['rClav', sPose[12]], ['rUpArm', sPose[14]], ['rForeArm', sPose[16]],
+    ['lThigh', sPose[25]], ['lCalf', sPose[27]], ['lFoot', sPose[31]],
+    ['rThigh', sPose[26]], ['rCalf', sPose[28]], ['rFoot', sPose[32]],
+    ['spine', midsh], ['spine1', midsh], ['spine2', midsh], ['spine4', midsh],
+    ['neck', sPose[0]], ['head', sPose[0]],
+  ];
+  for (const [k, t] of aims) aimBone(k, t);
+}
+
+function renderUpperBody(){
+  resetAllBones();
+  const midsh = tmpV2.copy(sPose[11]).add(sPose[12]).multiplyScalar(0.5);
+  // fake hip: estimate downward from shoulder based on shoulder width
+  const shoulderW = sPose[11].distanceTo(sPose[12]);
+  // anatomic ratio: hip width ≈ 0.95 * shoulder, torso length ≈ 1.6 * shoulder width
+  const estHipMid = tmpV1.copy(midsh).add(new THREE.Vector3(0, -shoulderW * 1.6, 0));
+  const torsoLenPx = shoulderW * 1.6;
+
+  const scl = (torsoLenPx / REF_TORSO_UNITS) * S.scale;
+  skeleton.scale.setScalar(scl);
+  skeleton.position.set(estHipMid.x, estHipMid.y + S.yoff, estHipMid.z);
+
+  const rightAxis = tmpV3.copy(sPose[12]).sub(sPose[11]).normalize();
+  const upAxis = new THREE.Vector3(0, 1, 0); // assume vertical in upper body mode
+  const forwardAxis = new THREE.Vector3().crossVectors(rightAxis, upAxis).normalize();
+  const upFixed = new THREE.Vector3().crossVectors(forwardAxis, rightAxis).normalize();
+  const rootMat = new THREE.Matrix4().makeBasis(rightAxis, upFixed, forwardAxis);
+  skeleton.quaternion.setFromRotationMatrix(rootMat);
+  bones.pelvis.quaternion.set(0,0,0,1);
+  skeleton.updateMatrixWorld(true);
+
+  // only arms + head
+  const aims = [
+    ['lClav', sPose[11]], ['lUpArm', sPose[13]], ['lForeArm', sPose[15]],
+    ['rClav', sPose[12]], ['rUpArm', sPose[14]], ['rForeArm', sPose[16]],
+    ['spine', midsh], ['spine1', midsh], ['spine2', midsh], ['spine4', midsh],
+    ['neck', sPose[0]], ['head', sPose[0]],
+  ];
+  for (const [k, t] of aims) aimBone(k, t);
+}
+
+function renderHeadOnly(){
+  resetAllBones();
+
+  // use FaceLandmarker landmarks for precision; fallback to pose head/ear landmarks
+  let center, width, up, right;
+  if (hasFace) {
+    // 10 = forehead top, 152 = chin, 234 = left ear, 454 = right ear
+    const top = sFace[10], chin = sFace[152], lEar = sFace[234], rEar = sFace[454];
+    center = tmpV1.copy(top).add(chin).multiplyScalar(0.5);
+    width = lEar.distanceTo(rEar);
+    up = tmpV2.copy(top).sub(chin).normalize();
+    right = tmpV3.copy(rEar).sub(lEar).normalize();
+  } else if (hasPose) {
+    const lE = sPose[7], rE = sPose[8], n = sPose[0];
+    center = tmpV1.copy(n);
+    width = lE.distanceTo(rE);
+    up = new THREE.Vector3(0, 1, 0);
+    right = tmpV3.copy(rE).sub(lE).normalize();
+  } else return;
+
+  if (width < 10) return;
+
+  // Position skeleton so HEAD BONE lands at face center
+  // Skeleton's head bone is at offset from pelvis. We need to place skeleton root (pelvis) so head ends up at `center`.
+  // Shortcut: scale skeleton so head bone width maps to face width, position by offset.
+
+  // reference: head width in skeleton local units — approximate as 2x neck-head length
+  const REF_HEAD_WIDTH = REF_HEAD_UNITS * 1.8;
+  const scl = (width / REF_HEAD_WIDTH) * S.scale;
+  skeleton.scale.setScalar(scl);
+
+  // compute where head bone would be if pelvis at origin, then translate
+  skeleton.position.set(0, 0, 0);
+  skeleton.quaternion.set(0,0,0,1);
+  bones.pelvis.quaternion.set(0,0,0,1);
+  skeleton.updateMatrixWorld(true);
+  bones.head.getWorldPosition(tmpV4); // where head bone is now, in world coords (origin at 0,0,0 for pelvis)
+  // We need skeleton.position such that bones.head.worldPos = center
+  skeleton.position.set(center.x - tmpV4.x, center.y + S.yoff - tmpV4.y, center.z - tmpV4.z);
+
+  // orient skeleton: right axis = face right, up = face up
+  const forwardAxis = new THREE.Vector3().crossVectors(right, up).normalize();
+  const upFixed = new THREE.Vector3().crossVectors(forwardAxis, right).normalize();
+  const rootMat = new THREE.Matrix4().makeBasis(right, upFixed, forwardAxis);
+  skeleton.quaternion.setFromRotationMatrix(rootMat);
+  // recompute head position after rotation, re-translate
+  skeleton.updateMatrixWorld(true);
+  bones.head.getWorldPosition(tmpV4);
+  skeleton.position.add(tmpV1.copy(center).sub(tmpV4));
+  skeleton.position.y += S.yoff;
+  skeleton.updateMatrixWorld(true);
+}
+
+// Debug dots
+const debugGeom = new THREE.SphereGeometry(5, 10, 8);
+const debugMat = new THREE.MeshBasicMaterial({color:0x00ff00});
+const debugDots = [];
+for (let i=0;i<33;i++){ const m = new THREE.Mesh(debugGeom, debugMat); m.visible=false; scene.add(m); debugDots.push(m); }
+
+let frames=0, fpsAt=performance.now();
+function loop(){
+  const now = performance.now();
+  if (video.currentTime !== lastTime && video.readyState >= 2){
+    lastTime = video.currentTime;
+    try { latestPose = poseLM.detectForVideo(video, now); } catch(e){}
+    try { latestFace = faceLM.detectForVideo(video, now); } catch(e){}
+    const lm = latestPose && latestPose.landmarks && latestPose.landmarks[0];
+    const wlm = latestPose && latestPose.worldLandmarks && latestPose.worldLandmarks[0];
+    const flm = latestFace && latestFace.faceLandmarks && latestFace.faceLandmarks[0];
+    updateTracking(lm, wlm, flm);
+  }
+  for (let i=0;i<33;i++){ const d=debugDots[i]; if(S.debug && hasPose){ d.visible=true; d.position.copy(sPose[i]); } else d.visible=false; }
+  renderer.clear();
+  renderer.render(scene, camera);
+  frames++;
+  if (now-fpsAt>500){ const fps=Math.round(frames*1000/(now-fpsAt)); fpsEl.textContent=String(fps).padStart(2,'0')+' FPS'; frames=0; fpsAt=now; }
+  requestAnimationFrame(loop);
+}
+
+// Snap/rec
+$('snap').addEventListener('click', ()=>{
+  const out = document.createElement('canvas'); out.width=W; out.height=H;
+  const ctx = out.getContext('2d');
+  if (S.mirror){ ctx.translate(W,0); ctx.scale(-1,1); }
+  ctx.drawImage(video,0,0,W,H); ctx.drawImage(canvas,0,0);
+  const a = document.createElement('a'); a.download = `ghislin-xray-${Date.now()}.png`; a.href = out.toDataURL('image/png'); a.click();
+});
+let rec=null, chunks=[];
+$('recBtn').addEventListener('click', ()=>{
+  if (rec && rec.state==='recording'){ rec.stop(); return; }
+  const comp = document.createElement('canvas'); comp.width=W; comp.height=H;
+  const cctx = comp.getContext('2d');
+  let drawing=true;
+  (function df(){ if(!drawing)return; if(S.mirror){cctx.save();cctx.translate(W,0);cctx.scale(-1,1);} cctx.drawImage(video,0,0,W,H); if(S.mirror)cctx.restore(); cctx.drawImage(canvas,0,0); requestAnimationFrame(df); })();
+  const stream = comp.captureStream(30);
+  chunks=[]; rec = new MediaRecorder(stream, {mimeType:'video/webm;codecs=vp9'});
+  rec.ondataavailable = e => { if (e.data.size>0) chunks.push(e.data); };
+  rec.onstop = ()=>{ drawing=false; const blob = new Blob(chunks,{type:'video/webm'}); const a=document.createElement('a'); a.download=`ghislin-xray-${Date.now()}.webm`; a.href=URL.createObjectURL(blob); a.click(); $('recBtn').textContent='REC'; };
+  rec.start(); $('recBtn').textContent='STOP';
+});
+
+$('start').addEventListener('click', async ()=>{
+  $('intro').style.display='none';
+  statusEl.textContent = 'INIT';
+  await loadSkeleton();
+  await initMP();
+  await startCam();
+});
+</script>
+</body>
+</html>
