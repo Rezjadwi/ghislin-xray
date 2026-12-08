@@ -160,6 +160,7 @@ const wireMat = new THREE.MeshBasicMaterial({color:0xff2a2a, wireframe:true});
 
 let skeleton=null, bones={}, restBoneData={};
 let REF_TORSO_UNITS = 1, REF_SHOULDER_UNITS = 1, REF_HEAD_UNITS = 1;
+let SKELETON_NATIVE_HEIGHT = 1.8;
 let skinnedMeshes = [];
 
 function applyShader(){
@@ -224,8 +225,15 @@ async function loadSkeleton(){
   bones.head.getWorldPosition(tmpV2);
   REF_HEAD_UNITS = tmpV1.distanceTo(tmpV2);
 
+  // Measure native bbox height (at scale=1)
+  const box = new THREE.Box3().setFromObject(root);
+  const sz = new THREE.Vector3();
+  box.getSize(sz);
+  SKELETON_NATIVE_HEIGHT = sz.y;
+
   applyShader();
-  statusEl.textContent = `BONES: ${Object.keys(bones).length}. torso=${REF_TORSO_UNITS.toFixed(3)} sh=${REF_SHOULDER_UNITS.toFixed(3)} head=${REF_HEAD_UNITS.toFixed(3)}`;
+  statusEl.textContent = `BONES: ${Object.keys(bones).length}. native_h=${SKELETON_NATIVE_HEIGHT.toFixed(3)} torso=${REF_TORSO_UNITS.toFixed(3)}`;
+  console.log('REF values:', {SKELETON_NATIVE_HEIGHT, REF_TORSO_UNITS, REF_SHOULDER_UNITS, REF_HEAD_UNITS});
 }
 
 function resize(){
@@ -416,14 +424,14 @@ function renderHeadOnly(){
 
   if (faceWidth < 10) return;
 
-  // Keep skeleton upright, no rotation in head mode (face tilts not followed yet)
   skeleton.quaternion.set(0, 0, 0, 1);
   bones.pelvis.quaternion.set(0, 0, 0, 1);
 
-  // Scale: skeleton's shoulder width ~ 2.5x face width anatomically
-  // So face_width = shoulder_width_in_skeleton * scl / 2.5
-  // scl = face_width * 2.5 / REF_SHOULDER_UNITS
-  const scl = (faceWidth * 2.5 / REF_SHOULDER_UNITS) * S.scale;
+  // Anatomy: total body height ≈ 7.5 x head height
+  // Face width ≈ 0.6 x head height
+  // So body height ≈ 12.5 x face width
+  const desiredHeightPx = faceWidth * 12.5;
+  const scl = (desiredHeightPx / SKELETON_NATIVE_HEIGHT) * S.scale;
   skeleton.scale.setScalar(scl);
 
   // Position pelvis at origin, measure head bone world pos, then translate
