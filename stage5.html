@@ -146,9 +146,26 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.5));
 const dl = new THREE.DirectionalLight(0xffffff, 0.6);
 dl.position.set(1, 2, 2); scene.add(dl);
 
-// Shader
+// Shader (non-skinned)
 const VERT = `varying vec3 vN;
 void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * mv; }`;
+
+// Shader (skinned) — uses three.js skinning chunks so SkinnedMesh deforms with bones
+const VERT_SKIN = `
+#include <common>
+#include <skinning_pars_vertex>
+varying vec3 vN;
+void main(){
+  #include <skinbase_vertex>
+  vec3 transformed = vec3(position);
+  vec3 objectNormal = vec3(normal);
+  #include <skinnormal_vertex>
+  #include <skinning_vertex>
+  vec4 mv = modelViewMatrix * vec4(transformed, 1.0);
+  vN = normalize(normalMatrix * objectNormal);
+  gl_Position = projectionMatrix * mv;
+}`;
+
 const FRAG = `uniform vec3 uColor; uniform float uBright; uniform float uFeather; uniform float uMode;
 varying vec3 vN;
 void main(){
@@ -167,6 +184,17 @@ function makeMat(color){
     side:THREE.DoubleSide, transparent:true, depthTest:false, depthWrite:false,
     blending:THREE.AdditiveBlending
   });
+}
+
+function makeSkinMat(color){
+  const m = new THREE.ShaderMaterial({
+    uniforms:{uColor:{value:new THREE.Color(color)},uBright:{value:S.bright},uFeather:{value:S.feather},uMode:{value:0}},
+    vertexShader:VERT_SKIN, fragmentShader:FRAG,
+    side:THREE.DoubleSide, transparent:true, depthTest:false, depthWrite:false,
+    blending:THREE.AdditiveBlending
+  });
+  m.skinning = true;
+  return m;
 }
 
 const allMats = [];
@@ -299,9 +327,13 @@ async function loadSkeleton(){
   REF_SHOULDER_UNITS = tv1.distanceTo(tv2);
   console.log('REF_SHOULDER_UNITS:', REF_SHOULDER_UNITS, 'HEIGHT:', SKELETON_NATIVE_HEIGHT);
 
-  // Replace skinnedmesh materials with xray shader
+  // Replace materials: SkinnedMesh needs skinning-aware shader
   root.traverse(n => {
-    if (n.isMesh || n.isSkinnedMesh) {
+    if (n.isSkinnedMesh) {
+      const mat = makeSkinMat(0xff2a2a); allMats.push(mat);
+      n.material = mat;
+      n.userData.isBodyMesh = true;
+    } else if (n.isMesh) {
       const mat = makeMat(0xff2a2a); allMats.push(mat);
       n.material = mat;
       n.userData.isBodyMesh = true;
