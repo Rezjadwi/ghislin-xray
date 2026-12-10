@@ -268,7 +268,7 @@ const BONE_NAMES = {
 };
 
 let skeleton = null, bones = {}, restBoneData = {}, SKELETON_NATIVE_HEIGHT = 1.8;
-let headBoneIndex = -1; // index in skinnedMesh.skeleton.bones
+let REF_SHOULDER_UNITS = 1;
 
 async function loadSkeleton(){
   statusEl.textContent = 'LOAD skeleton.glb';
@@ -291,6 +291,13 @@ async function loadSkeleton(){
   const box = new THREE.Box3().setFromObject(root);
   const sz = new THREE.Vector3(); box.getSize(sz);
   SKELETON_NATIVE_HEIGHT = sz.y;
+
+  // Measure shoulder width at native scale (both clavicles in world)
+  const tv1 = new THREE.Vector3(), tv2 = new THREE.Vector3();
+  bones.lClav.getWorldPosition(tv1);
+  bones.rClav.getWorldPosition(tv2);
+  REF_SHOULDER_UNITS = tv1.distanceTo(tv2);
+  console.log('REF_SHOULDER_UNITS:', REF_SHOULDER_UNITS, 'HEIGHT:', SKELETON_NATIVE_HEIGHT);
 
   // Replace skinnedmesh materials with xray shader
   root.traverse(n => {
@@ -406,60 +413,50 @@ function updateHead(faceResult, faceLandmarks){
 }
 
 // === BODY SKELETON ===
-// Anchor: face center (from face landmarks or pose nose) determines head position.
-// Pelvis derived from face by anatomic offset (body ~ 7.5 head heights down).
+// Anchor to pose shoulders (midshoulder = midshoulder of skeleton). Scale from shoulder width.
 function updateBody(landmarks){
   if (!bones.pelvis) return;
   if (!S.body) { skeleton.visible = false; return; }
 
   const shVis = (vis[11]+vis[12])/2;
-  if (shVis < 0.25 && !hasFace) { skeleton.visible = false; return; }
-  skeleton.visible = true;
+  if (shVis < 0.25) { skeleton.visible = false; return; }
 
+  const shoulderPx = sPose[11].distanceTo(sPose[12]);
+  if (shoulderPx < 10) { skeleton.visible = false; return; }
+
+  skeleton.visible = true;
   resetBones();
 
-  // ANCHOR: face center. Prefer face landmarks, fallback to pose nose+ears
-  let faceCenter = null, faceWidth = 0, faceRight = new THREE.Vector3(1,0,0);
-  if (hasFace) {
-    const top = sFace[10], chin = sFace[152], lEar = sFace[234], rEar = sFace[454];
-    faceCenter = new THREE.Vector3().copy(top).add(chin).multiplyScalar(0.5);
-    faceWidth = lEar.distanceTo(rEar);
-    faceRight = new THREE.Vector3().copy(rEar).sub(lEar).normalize();
-  } else if (vis[7]>0.3 && vis[8]>0.3) {
-    const lE = sPose[7], rE = sPose[8];
-    faceCenter = new THREE.Vector3().copy(lE).add(rE).multiplyScalar(0.5);
-    faceWidth = lE.distanceTo(rE);
-    faceRight = new THREE.Vector3().copy(rE).sub(lE).normalize();
-  } else { skeleton.visible = false; return; }
-
-  if (faceWidth < 10) { skeleton.visible = false; return; }
-
-  // Scale: skeleton total height = ~12.5 x face width (anatomic 7.5 heads, face=0.6 head)
-  const desiredBodyPx = faceWidth * 12.5 * S.bscale;
-  const scl = desiredBodyPx / SKELETON_NATIVE_HEIGHT;
+  // Scale: skeleton shoulder -> pose shoulder width in px
+  const scl = (shoulderPx / REF_SHOULDER_UNITS) * S.bscale;
   skeleton.scale.setScalar(scl);
 
-  // Orient skeleton: right axis = face right (so shoulders align with head tilt)
-  const faceUp = new THREE.Vector3(-faceRight.y, faceRight.x, 0).normalize();
-  const fwdAxis = new THREE.Vector3().crossVectors(faceRight, faceUp).normalize();
-  const upFixed = new THREE.Vector3().crossVectors(fwdAxis, faceRight).normalize();
-  const rootMat = new THREE.Matrix4().makeBasis(faceRight, upFixed, fwdAxis);
+  // Orient: right axis from L shoulder to R shoulder
+  const rightAxis = new THREE.Vector3().copy(sPose[12]).sub(sPose[11]).normalize();
+  // Up axis: perpendicular to right in screen plane, pointing up
+  const upAxis = new THREE.Vector3(-rightAxis.y, rightAxis.x, 0).normalize();
+  const fwdAxis = new THREE.Vector3().crossVectors(rightAxis, upAxis).normalize();
+  const upFixed = new THREE.Vector3().crossVectors(fwdAxis, rightAxis).normalize();
+  const rootMat = new THREE.Matrix4().makeBasis(rightAxis, upFixed, fwdAxis);
   skeleton.quaternion.setFromRotationMatrix(rootMat);
   bones.pelvis.quaternion.set(0,0,0,1);
 
-  // Position so head bone lands at face center
+  // Position so skeleton midshoulder lands at pose midshoulder
+  const midShPose = new THREE.Vector3().copy(sPose[11]).add(sPose[12]).multiplyScalar(0.5);
   skeleton.position.set(0, 0, 0);
   skeleton.updateMatrixWorld(true);
-  const headWorld = new THREE.Vector3();
-  bones.head.getWorldPosition(headWorld);
+  const lClavW = new THREE.Vector3(), rClavW = new THREE.Vector3();
+  bones.lClav.getWorldPosition(lClavW);
+  bones.rClav.getWorldPosition(rClavW);
+  const midShBone = new THREE.Vector3().copy(lClavW).add(rClavW).multiplyScalar(0.5);
   skeleton.position.set(
-    faceCenter.x - headWorld.x,
-    faceCenter.y - headWorld.y + S.yoff,
+    midShPose.x - midShBone.x,
+    midShPose.y - midShBone.y + S.yoff,
     0
   );
   skeleton.updateMatrixWorld(true);
 
-  // Aim bones to pose landmarks (only ones visible enough)
+  // Aim bones to pose landmarks (clavicle swap: pose lands 11=user left shoulder; skeleton lClav is character's left = user's left when facing camera, OK)
   const aims = [];
   if (vis[11] > 0.3) aims.push(['lClav', sPose[11]]);
   if (vis[12] > 0.3) aims.push(['rClav', sPose[12]]);
