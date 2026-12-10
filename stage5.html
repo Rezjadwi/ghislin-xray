@@ -280,9 +280,6 @@ async function loadSkeleton(){
   root.traverse(n => { for (const k in BONE_NAMES) if (n.name === BONE_NAMES[k]) bones[k] = n; });
   for (const k in bones) bones[k].quaternion.set(0,0,0,1);
 
-  // Shrink head bone + neck so skinned skull region collapses (we use BodyParts3D head instead)
-  if (bones.head) bones.head.scale.set(0.001,0.001,0.001);
-
   skeleton.updateMatrixWorld(true);
   for (const k in bones) {
     const b = bones[k];
@@ -365,7 +362,7 @@ function aimBone(boneKey, worldTarget){
   b.quaternion.copy(q);
 }
 
-function resetBones(){ for (const k in bones) bones[k].quaternion.set(0,0,0,1); if(bones.head) bones.head.scale.set(0.001,0.001,0.001); }
+function resetBones(){ for (const k in bones) bones[k].quaternion.set(0,0,0,1); }
 
 // === HEAD RENDER (X-Ray Mirror style) ===
 // Uses FaceLandmarker facialTransformationMatrix directly.
@@ -408,50 +405,60 @@ function updateHead(faceResult, faceLandmarks){
 }
 
 // === BODY SKELETON ===
+// Anchor: face center (from face landmarks or pose nose) determines head position.
+// Pelvis derived from face by anatomic offset (body ~ 7.5 head heights down).
 function updateBody(landmarks){
   if (!bones.pelvis) return;
   if (!S.body) { skeleton.visible = false; return; }
 
-  // Decide anchor: prefer hip midpoint, else shoulder midpoint
-  const hipVis = (vis[23]+vis[24])/2;
   const shVis = (vis[11]+vis[12])/2;
-  const noseVis = vis[0];
-
-  if (shVis < 0.3 && hipVis < 0.3) { skeleton.visible = false; return; }
+  if (shVis < 0.25 && !hasFace) { skeleton.visible = false; return; }
   skeleton.visible = true;
 
   resetBones();
 
-  let anchorHip, anchorSh, torsoLen;
-  if (hipVis > 0.4 && shVis > 0.4) {
-    anchorHip = new THREE.Vector3().copy(sPose[23]).add(sPose[24]).multiplyScalar(0.5);
-    anchorSh = new THREE.Vector3().copy(sPose[11]).add(sPose[12]).multiplyScalar(0.5);
-    torsoLen = anchorHip.distanceTo(anchorSh);
-  } else {
-    // only shoulders visible: fake hip below
-    anchorSh = new THREE.Vector3().copy(sPose[11]).add(sPose[12]).multiplyScalar(0.5);
-    const shoulderW = sPose[11].distanceTo(sPose[12]);
-    torsoLen = shoulderW * 1.6;
-    anchorHip = new THREE.Vector3(anchorSh.x, anchorSh.y - torsoLen, anchorSh.z);
-  }
-  if (torsoLen < 10) { skeleton.visible = false; return; }
+  // ANCHOR: face center. Prefer face landmarks, fallback to pose nose+ears
+  let faceCenter = null, faceWidth = 0, faceRight = new THREE.Vector3(1,0,0);
+  if (hasFace) {
+    const top = sFace[10], chin = sFace[152], lEar = sFace[234], rEar = sFace[454];
+    faceCenter = new THREE.Vector3().copy(top).add(chin).multiplyScalar(0.5);
+    faceWidth = lEar.distanceTo(rEar);
+    faceRight = new THREE.Vector3().copy(rEar).sub(lEar).normalize();
+  } else if (vis[7]>0.3 && vis[8]>0.3) {
+    const lE = sPose[7], rE = sPose[8];
+    faceCenter = new THREE.Vector3().copy(lE).add(rE).multiplyScalar(0.5);
+    faceWidth = lE.distanceTo(rE);
+    faceRight = new THREE.Vector3().copy(rE).sub(lE).normalize();
+  } else { skeleton.visible = false; return; }
 
-  // scale: body native height -> torso*2.2 in px
-  const scl = (torsoLen / (SKELETON_NATIVE_HEIGHT * 0.3)) * S.bscale;
+  if (faceWidth < 10) { skeleton.visible = false; return; }
+
+  // Scale: skeleton total height = ~12.5 x face width (anatomic 7.5 heads, face=0.6 head)
+  const desiredBodyPx = faceWidth * 12.5 * S.bscale;
+  const scl = desiredBodyPx / SKELETON_NATIVE_HEIGHT;
   skeleton.scale.setScalar(scl);
-  skeleton.position.set(anchorHip.x, anchorHip.y + S.yoff, 0);
 
-  // orient
-  const rightAxis = (shVis > 0.3) ? new THREE.Vector3().copy(sPose[12]).sub(sPose[11]).normalize() : new THREE.Vector3(1,0,0);
-  const upAxis = new THREE.Vector3().copy(anchorSh).sub(anchorHip).normalize();
-  const fwdAxis = new THREE.Vector3().crossVectors(rightAxis, upAxis).normalize();
-  const upFixed = new THREE.Vector3().crossVectors(fwdAxis, rightAxis).normalize();
-  const rootMat = new THREE.Matrix4().makeBasis(rightAxis, upFixed, fwdAxis);
+  // Orient skeleton: right axis = face right (so shoulders align with head tilt)
+  const faceUp = new THREE.Vector3(-faceRight.y, faceRight.x, 0).normalize();
+  const fwdAxis = new THREE.Vector3().crossVectors(faceRight, faceUp).normalize();
+  const upFixed = new THREE.Vector3().crossVectors(fwdAxis, faceRight).normalize();
+  const rootMat = new THREE.Matrix4().makeBasis(faceRight, upFixed, fwdAxis);
   skeleton.quaternion.setFromRotationMatrix(rootMat);
   bones.pelvis.quaternion.set(0,0,0,1);
+
+  // Position so head bone lands at face center
+  skeleton.position.set(0, 0, 0);
+  skeleton.updateMatrixWorld(true);
+  const headWorld = new THREE.Vector3();
+  bones.head.getWorldPosition(headWorld);
+  skeleton.position.set(
+    faceCenter.x - headWorld.x,
+    faceCenter.y - headWorld.y + S.yoff,
+    0
+  );
   skeleton.updateMatrixWorld(true);
 
-  // aim bones
+  // Aim bones to pose landmarks (only ones visible enough)
   const aims = [];
   if (vis[11] > 0.3) aims.push(['lClav', sPose[11]]);
   if (vis[12] > 0.3) aims.push(['rClav', sPose[12]]);
@@ -459,6 +466,8 @@ function updateBody(landmarks){
   if (vis[12] > 0.3 && vis[14] > 0.3) aims.push(['rUpArm', sPose[14]]);
   if (vis[13] > 0.3 && vis[15] > 0.3) aims.push(['lForeArm', sPose[15]]);
   if (vis[14] > 0.3 && vis[16] > 0.3) aims.push(['rForeArm', sPose[16]]);
+  if (vis[15] > 0.3 && vis[19] > 0.2) aims.push(['lHand', sPose[19]]);
+  if (vis[16] > 0.3 && vis[20] > 0.2) aims.push(['rHand', sPose[20]]);
   if (vis[23] > 0.4 && vis[25] > 0.3) aims.push(['lThigh', sPose[25]]);
   if (vis[25] > 0.3 && vis[27] > 0.3) aims.push(['lCalf', sPose[27]]);
   if (vis[27] > 0.3 && vis[31] > 0.2) aims.push(['lFoot', sPose[31]]);
