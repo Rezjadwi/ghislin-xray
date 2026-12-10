@@ -359,33 +359,28 @@ const tmpM = new THREE.Matrix4();
 const tmpV1 = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
 
-// Place a bone mesh between two points. Use restLen and restAxis to orient.
-function placeBone(bObj, pA, pB, thick){
+// Global uniform scale for all body bones (set each frame from shoulderPx)
+let globalBoneScale = 1;
+
+function placeBone(bObj, pA, pB, thickFactor){
   const {mesh, restLen, restAxis, restCenter} = bObj;
   const dir = tmpV1.copy(pB).sub(pA);
   const len = dir.length();
   if (len < 1 || restLen < 1e-6) { mesh.visible = false; return; }
   dir.normalize();
-  const scl = len / restLen;
 
   // Rest axis unit vector in local space
   const axisVec = new THREE.Vector3(0,0,0);
   axisVec.setComponent(restAxis, 1);
 
   const q = new THREE.Quaternion().setFromUnitVectors(axisVec, dir);
-
-  // The mesh's rest center (in local space) - after rotation & scale, place midpoint so bone goes from pA to pB
-  // We want: mesh transform maps (restCenter) -> midpoint, and the local axis direction to dir.
   const mid = new THREE.Vector3().addVectors(pA, pB).multiplyScalar(0.5);
 
-  // Non-uniform scale: scale primary axis by scl, others by thick
-  const perpScl = thick * S.bthick;
-  const scaleVec = new THREE.Vector3(perpScl, perpScl, perpScl);
-  scaleVec.setComponent(restAxis, scl);
+  // UNIFORM scale — keeps bone shape intact
+  const uni = globalBoneScale * S.bthick;
 
-  // Compose matrix: T(mid) * R(q) * S(scaleVec) * T(-restCenter)
   const centerOffset = new THREE.Matrix4().makeTranslation(-restCenter.x, -restCenter.y, -restCenter.z);
-  const s = new THREE.Matrix4().makeScale(scaleVec.x, scaleVec.y, scaleVec.z);
+  const s = new THREE.Matrix4().makeScale(uni, uni, uni);
   const r = new THREE.Matrix4().makeRotationFromQuaternion(q);
   const t = new THREE.Matrix4().makeTranslation(mid.x, mid.y, mid.z);
   mesh.matrix.identity().multiply(t).multiply(r).multiply(s).multiply(centerOffset);
@@ -393,10 +388,11 @@ function placeBone(bObj, pA, pB, thick){
   mesh.visible = true;
 }
 
-function placeBoneAtPoint(bObj, pos, scl){
+function placeBoneAtPoint(bObj, pos, extraScale){
   const {mesh, restCenter} = bObj;
+  const uni = globalBoneScale * (extraScale || 1) * S.bthick;
   const centerOffset = new THREE.Matrix4().makeTranslation(-restCenter.x, -restCenter.y, -restCenter.z);
-  const s = new THREE.Matrix4().makeScale(scl, scl, scl);
+  const s = new THREE.Matrix4().makeScale(uni, uni, uni);
   const t = new THREE.Matrix4().makeTranslation(pos.x, pos.y, pos.z);
   mesh.matrix.identity().multiply(t).multiply(s).multiply(centerOffset);
   mesh.matrixWorldNeedsUpdate = true;
@@ -448,6 +444,10 @@ function updateBones(){
 
   const shoulderPx = sPose[11].distanceTo(sPose[12]);
   const unitPx = shoulderPx / 60;
+
+  // Set global scale: skeleton's native shoulder width (clavicle-to-clavicle) in skeleton-local meters ≈ 0.3m
+  // We want 0.3m → shoulderPx. So globalBoneScale = shoulderPx / 0.3
+  globalBoneScale = shoulderPx / 0.3;
 
   for (const name in boneObjects) {
     const bObj = boneObjects[name];
