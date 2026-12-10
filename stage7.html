@@ -269,121 +269,45 @@ const BONE_MAP = {
 const boneObjects = {}; // name -> { mesh, restLen, restAxis, restCenter }
 
 async function loadAndExtractBones(){
-  statusEl.textContent = 'LOAD skeleton.glb';
-  const gltf = await new GLTFLoader().loadAsync('./skeleton.glb');
-  const root = gltf.scene;
-  root.updateMatrixWorld(true);
+  statusEl.textContent = 'LOAD bones-meta.json + bones-data.bin';
+  const meta = await (await fetch('./bones-meta.json')).json();
+  const buf = await (await fetch('./bones-data.bin')).arrayBuffer();
 
-  // Find skinned mesh + its skeleton
-  let smesh = null;
-  root.traverse(n => { if (!smesh && n.isSkinnedMesh) smesh = n; });
-  if (!smesh) throw new Error('no SkinnedMesh');
+  for (const m of meta.meshes) {
+    const map = BONE_MAP[m.name];
+    if (!map) continue;
 
-  const geo = smesh.geometry;
-  const posAttr = geo.attributes.position;
-  const normAttr = geo.attributes.normal;
-  const skinIdx = geo.attributes.skinIndex;
-  const skinW = geo.attributes.skinWeight;
-  const idx = geo.index;
+    // Quantized positions
+    const qpos = new Uint16Array(buf, m.offV, m.nv * 3);
+    const pos = new Float32Array(m.nv * 3);
+    for (let i = 0; i < qpos.length; i++) pos[i] = m.min[i % 3] + qpos[i] / 65535 * m.size[i % 3];
 
-  const bones = smesh.skeleton.bones;
-  // Make name -> boneIndex
-  const boneIdxByName = {};
-  for (let i = 0; i < bones.length; i++) boneIdxByName[bones[i].name] = i;
+    const idx = new Uint16Array(buf, m.offI, m.ni);
+    const nrm = new Float32Array(buf, m.offN, m.nv * 3);
 
-  // For each vertex, find dominant bone (highest weight)
-  const nv = posAttr.count;
-  const dominant = new Int32Array(nv);
-  for (let v = 0; v < nv; v++) {
-    let maxW = 0, maxB = -1;
-    for (let k = 0; k < 4; k++) {
-      const bi = skinIdx.getComponent(v, k);
-      const w = skinW.getComponent(v, k);
-      if (w > maxW) { maxW = w; maxB = bi; }
-    }
-    dominant[v] = maxB;
-  }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    geo.setIndex(new THREE.BufferAttribute(new Uint16Array(idx), 1));
+    geo.computeBoundingBox();
 
-  // For each bone in BONE_MAP, collect vertices and build geometry in BIND-POSE WORLD space.
-  // We need bone-local vertex positions so that when we transform the bone, mesh follows.
-  // Strategy: transform each vertex by the bone's INVERSE bind matrix to get bone-local coords.
-
-  const bindMatrices = smesh.skeleton.boneInverses; // array of Matrix4
-  // World bind position = bone.matrixWorld (at bind) = inverse(bindInverse)
-
-  const tempV = new THREE.Vector3();
-  const tempN = new THREE.Vector3();
-
-  for (const boneName in BONE_MAP) {
-    const bi = boneIdxByName[boneName];
-    if (bi === undefined) { console.warn('no bone:', boneName); continue; }
-
-    // Collect vertex indices whose dominant bone == bi
-    const verts = [];
-    for (let v = 0; v < nv; v++) if (dominant[v] === bi) verts.push(v);
-    if (verts.length < 10) { console.warn('bone too few verts:', boneName, verts.length); continue; }
-
-    // Build vertex remap and new buffer in bone-local space
-    const vIdxMap = new Map();
-    const positions = [];
-    const normals = [];
-    const invBind = bindMatrices[bi];
-
-    for (const v of verts) {
-      tempV.fromBufferAttribute(posAttr, v);
-      tempV.applyMatrix4(invBind);
-      tempN.fromBufferAttribute(normAttr, v);
-      tempN.transformDirection(invBind);
-      vIdxMap.set(v, positions.length / 3);
-      positions.push(tempV.x, tempV.y, tempV.z);
-      normals.push(tempN.x, tempN.y, tempN.z);
-    }
-
-    // Build index: only triangles where ALL 3 verts are dominated by this bone
-    const newIndices = [];
-    if (idx) {
-      for (let t = 0; t < idx.count; t += 3) {
-        const a = idx.getX(t), b = idx.getX(t+1), c = idx.getX(t+2);
-        if (vIdxMap.has(a) && vIdxMap.has(b) && vIdxMap.has(c)) {
-          newIndices.push(vIdxMap.get(a), vIdxMap.get(b), vIdxMap.get(c));
-        }
-      }
-    }
-
-    const newGeo = new THREE.BufferGeometry();
-    newGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    newGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    if (newIndices.length > 0) newGeo.setIndex(newIndices);
-    newGeo.computeBoundingBox();
-
-    // Measure: length along local Y (bone main axis in Three.js convention), center
-    const bbox = newGeo.boundingBox;
+    const bbox = geo.boundingBox;
     const size = new THREE.Vector3(); bbox.getSize(size);
     const center = new THREE.Vector3(); bbox.getCenter(center);
-
-    // Determine primary axis = longest dimension
     const axes = [size.x, size.y, size.z];
-    const primaryAxis = axes.indexOf(Math.max(...axes)); // 0=x, 1=y, 2=z
+    const primaryAxis = axes.indexOf(Math.max(...axes));
     const primaryLen = axes[primaryAxis];
 
     const mat = makeMat(0xff2a2a); allMats.push(mat);
-    const mesh = new THREE.Mesh(newGeo, mat);
+    const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
     mesh.visible = false;
-
     scene.add(mesh);
-    boneObjects[boneName] = {
-      mesh,
-      map: BONE_MAP[boneName],
-      restLen: primaryLen,
-      restCenter: center.clone(),
-      restAxis: primaryAxis,
-      restSize: size.clone()
-    };
-  }
 
-  console.log('Extracted bones:', Object.keys(boneObjects));
+    boneObjects[m.name] = { mesh, map, restLen: primaryLen, restCenter: center.clone(), restAxis: primaryAxis, restSize: size.clone() };
+  }
+  console.log('Loaded bones:', Object.keys(boneObjects));
   statusEl.textContent = `BONES: ${Object.keys(boneObjects).length}`;
 }
 
