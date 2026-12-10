@@ -337,8 +337,9 @@ async function startCam(){
   } catch(e) { statusEl.textContent = 'CAMERA DENIED: '+e.message; }
 }
 
-// smoothed pose landmarks in screen px
+// smoothed pose + face landmarks in screen px
 const sPose = new Array(33); for (let i=0;i<33;i++) sPose[i] = new THREE.Vector3();
+const sFace = new Array(478); for (let i=0;i<478;i++) sFace[i] = new THREE.Vector3();
 const vis = new Float32Array(33);
 let hasPose=false, hasFace=false;
 
@@ -495,7 +496,17 @@ function updateTracking(landmarks, worldLandmarks, faceLandmarks, faceResult){
     }
     hasPose = true;
   }
-  hasFace = !!(faceLandmarks);
+  if (faceLandmarks) {
+    const n = Math.min(faceLandmarks.length, 478);
+    for (let i=0;i<n;i++){
+      const p = faceLandmarks[i];
+      tmpV1.set(p.x * W, (1 - p.y) * H, 0);
+      if (!hasFace) sFace[i].copy(tmpV1); else sFace[i].lerp(tmpV1, alpha);
+    }
+    hasFace = true;
+  } else {
+    hasFace = false;
+  }
 
   updateHead(faceResult, faceLandmarks);
   updateBody(landmarks);
