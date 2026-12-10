@@ -1,0 +1,656 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>GHISLIN // STAGE 7 - REAL BONES</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { background:#05070c; color:#eef1f8; font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; overflow:hidden; height:100%; }
+  .wrap { display:flex; height:100vh; }
+  .stage { flex:1; position:relative; overflow:hidden; background:#000; }
+  .stage video, .stage canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  #video { object-fit:cover; transform:scaleX(-1); }
+  #gl { transform:scaleX(-1); pointer-events:none; }
+  aside { width:260px; background:#0a0f18; border-left:1px solid #262d42; padding:12px; overflow-y:auto; }
+  h1 { font-size:14px; letter-spacing:.3em; color:#ff2a2a; font-weight:800; margin-bottom:4px; }
+  h2 { font-size:10px; letter-spacing:.2em; color:#8b95b2; margin-bottom:12px; }
+  .panel { background:#141926; border:1px solid #262d42; border-radius:8px; padding:10px 12px; margin-bottom:8px; }
+  .panel h3 { font-size:10px; letter-spacing:.2em; color:#ff2a2a; margin-bottom:7px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:5px 0; font-size:12px; }
+  .row input[type=range] { flex:1; max-width:55%; accent-color:#ff2a2a; }
+  .row select { flex:1; max-width:55%; background:#0b0f18; color:#eef1f8; border:1px solid #262d42; padding:3px 6px; font:inherit; font-size:11px; }
+  .row input[type=color] { width:30px; height:20px; border:none; padding:0; background:none; }
+  button.big { font:inherit; font-weight:700; font-size:15px; color:#000; background:#ff2a2a; border:0; border-radius:8px; padding:12px 20px; cursor:pointer; letter-spacing:.1em; }
+  #status { font-size:11px; color:#8b95b2; letter-spacing:.1em; }
+  #fps { position:absolute; top:8px; right:8px; z-index:5; font:11px/1 ui-monospace,monospace; color:#ff2a2a; letter-spacing:.2em; background:rgba(0,0,0,.5); padding:4px 8px; border-radius:4px; }
+  #badge { position:absolute; top:8px; left:8px; z-index:5; font:10px ui-monospace,monospace; color:#fff; background:rgba(255,42,42,.6); padding:4px 8px; border-radius:4px; letter-spacing:.15em; }
+  #intro { position:absolute; inset:0; z-index:20; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; text-align:center; padding:24px; background:rgba(0,0,0,.95); }
+  #intro h2 { font-size:28px; letter-spacing:.3em; color:#ff2a2a; font-weight:800; margin:0; }
+  #intro p { margin:0; color:#8b95b2; max-width:50ch; font-size:13px; }
+  .small { font-size:10px; color:#8b95b2; line-height:1.4; }
+  .btns { display:flex; gap:6px; }
+  .btns button { flex:1; background:#0b0f18; color:#eef1f8; border:1px solid #262d42; border-radius:6px; padding:7px; font:inherit; font-size:11px; cursor:pointer; letter-spacing:.08em; }
+  .btns button:hover { background:#ff2a2a; color:#000; border-color:#ff2a2a; }
+  .checks { display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; margin-top:6px; }
+  label.ck { display:flex; gap:5px; align-items:center; font-size:11px; cursor:pointer; }
+  #grain { position:absolute; inset:0; z-index:3; pointer-events:none; mix-blend-mode:overlay; opacity:.18;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' stitchTiles='stitch'/></filter><rect width='100%25' height='100%25' filter='url(%23n)' opacity='0.9'/></svg>"); }
+  #scan { position:absolute; inset:0; z-index:3; pointer-events:none; opacity:.12; mix-blend-mode:multiply;
+    background:repeating-linear-gradient(to bottom,transparent 0,transparent 2px,rgba(0,0,0,.6) 3px); }
+  #vign { position:absolute; inset:0; z-index:3; pointer-events:none;
+    background:radial-gradient(ellipse at center,transparent 50%,#000 110%); opacity:.5; }
+  #veil { position:absolute; inset:0; z-index:1; pointer-events:none; background:#000; opacity:0; transform:scaleX(-1); }
+  @media (max-width:800px) { .wrap { flex-direction:column; } aside { width:100%; max-height:40vh; } .stage { height:60vh; } }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div class="stage" id="stage">
+    <video id="video" playsinline muted autoplay></video>
+    <div id="veil"></div>
+    <canvas id="gl"></canvas>
+    <div id="scan"></div>
+    <div id="grain"></div>
+    <div id="vign"></div>
+    <div id="fps">00 FPS</div>
+    <div id="badge">—</div>
+    <div id="intro">
+      <h2>GHISLIN // STAGE 7</h2>
+      <p>Real bone meshes extracted from rigged skeleton. Each bone placed between pose landmarks.</p>
+      <button class="big" id="start">START CAMERA</button>
+    </div>
+  </div>
+
+  <aside>
+    <h1>GHISLIN</h1>
+    <h2>STAGE 7 // REAL BONES</h2>
+    <div class="panel"><div id="status">Click START CAMERA</div></div>
+
+    <div class="panel">
+      <h3>LOOK</h3>
+      <div class="row"><label>Shader</label>
+        <select id="shader">
+          <option value="xray">X-Ray</option>
+          <option value="solid">Solid</option>
+          <option value="gore">Gore</option>
+        </select>
+      </div>
+      <div class="row"><label>Color</label><input id="color" type="color" value="#ff2a2a"></div>
+      <div class="row"><label>Brightness</label><input id="bright" type="range" min="0.3" max="3" step="0.01" value="1.8"></div>
+      <div class="row"><label>Feather</label><input id="feather" type="range" min="0" max="1" step="0.01" value="0.3"></div>
+    </div>
+
+    <div class="panel">
+      <h3>LAYERS</h3>
+      <div class="checks">
+        <label class="ck"><input type="checkbox" id="L_skull" checked>Skull</label>
+        <label class="ck"><input type="checkbox" id="L_brain">Brain</label>
+        <label class="ck"><input type="checkbox" id="L_muscles">Muscles</label>
+        <label class="ck"><input type="checkbox" id="L_eyes" checked>Eyes</label>
+        <label class="ck"><input type="checkbox" id="L_arms" checked>Arms</label>
+        <label class="ck"><input type="checkbox" id="L_torso" checked>Torso</label>
+        <label class="ck"><input type="checkbox" id="L_legs" checked>Legs</label>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>FIT</h3>
+      <div class="row"><label>Head size</label><input id="hscale" type="range" min="0.6" max="1.8" step="0.01" value="1"></div>
+      <div class="row"><label>Bone thickness</label><input id="bthick" type="range" min="0.3" max="3" step="0.01" value="1"></div>
+      <div class="row"><label>Smooth</label><input id="smooth" type="range" min="0.2" max="0.95" step="0.01" value="0.65"></div>
+      <div class="row"><label>Veil</label><input id="veilOpa" type="range" min="0" max="1" step="0.01" value="0"></div>
+      <div class="row"><label>Grain</label><input id="grainOpa" type="range" min="0" max="0.5" step="0.01" value="0.18"></div>
+      <div class="row"><label>Scanlines</label><input id="scanOpa" type="range" min="0" max="0.4" step="0.01" value="0.12"></div>
+      <div class="row"><label>Vignette</label><input id="vignOpa" type="range" min="0" max="1" step="0.01" value="0.5"></div>
+      <div class="row"><label><input type="checkbox" id="mirror" checked> Mirror</label></div>
+      <div class="row"><label><input type="checkbox" id="debug"> Debug dots</label></div>
+    </div>
+
+    <div class="panel">
+      <h3>CAPTURE</h3>
+      <div class="btns">
+        <button id="snap">SNAP</button>
+        <button id="recBtn">REC</button>
+      </div>
+    </div>
+
+    <p class="small">Per-bone mesh extracted from skeleton.glb via vertex skin-weight clustering. Each bone placed, scaled, and oriented between pose landmarks.</p>
+  </aside>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/"
+} }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { PoseLandmarker, FaceLandmarker, HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const $ = id => document.getElementById(id);
+const statusEl = $('status'), video = $('video'), fpsEl = $('fps'), badgeEl = $('badge');
+
+const S = { shader:'xray', color:'#ff2a2a', bright:1.8, feather:0.3, hscale:1, bthick:1, smooth:0.65, mirror:true, debug:false,
+            skull:true, brain:false, muscles:false, eyes:true, arms:true, torso:true, legs:true,
+            veilOpa:0, grainOpa:0.18, scanOpa:0.12, vignOpa:0.5 };
+['color','bright','feather','hscale','bthick','smooth','veilOpa','grainOpa','scanOpa','vignOpa'].forEach(k=>$(k).addEventListener('input',e=>{
+  S[k]=k==='color'?e.target.value:parseFloat(e.target.value);
+  applyShader();
+  if(k==='veilOpa')$('veil').style.opacity=S.veilOpa;
+  if(k==='grainOpa')$('grain').style.opacity=S.grainOpa;
+  if(k==='scanOpa')$('scan').style.opacity=S.scanOpa;
+  if(k==='vignOpa')$('vign').style.opacity=S.vignOpa;
+}));
+$('shader').addEventListener('change',e=>{S.shader=e.target.value;applyShader();});
+$('mirror').addEventListener('change',e=>{S.mirror=e.target.checked;updateMirror();});
+$('debug').addEventListener('change',e=>{S.debug=e.target.checked;});
+['skull','brain','muscles','eyes','arms','torso','legs'].forEach(k=>$('L_'+k).addEventListener('change',e=>{S[k]=e.target.checked;}));
+function updateMirror(){const t=S.mirror?'scaleX(-1)':'scaleX(1)';video.style.transform=t;$('gl').style.transform=t;$('veil').style.transform=t;}
+
+let W=640, H=480;
+const canvas = $('gl');
+const renderer = new THREE.WebGLRenderer({canvas, alpha:true, antialias:true});
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+const scene = new THREE.Scene();
+const camOrtho = new THREE.OrthographicCamera(0, W, H, 0, -5000, 5000);
+const camHead = new THREE.PerspectiveCamera(63, 1, 1, 10000);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+const dl = new THREE.DirectionalLight(0xffffff, 0.6);
+dl.position.set(1, 2, 2); scene.add(dl);
+
+const VERT = `varying vec3 vN;
+void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * mv; }`;
+const FRAG = `uniform vec3 uColor; uniform float uBright; uniform float uFeather; uniform float uMode;
+varying vec3 vN;
+void main(){
+  vec3 n = normalize(vN);
+  float ndv = abs(dot(n, vec3(0.0,0.0,1.0)));
+  float soft = uFeather>0.001 ? smoothstep(0.0, uFeather, ndv) : 1.0;
+  if (uMode > 1.5) { float d = max(dot(n, normalize(vec3(0.3,0.5,0.8))), 0.0); float rim = pow(1.0-ndv, 2.0); vec3 col = vec3(0.6,0.0,0.0)*(0.3+0.5*d) + vec3(1.0,0.1,0.1)*rim*0.9; gl_FragColor = vec4(col*uBright, 1.0); }
+  else if (uMode > 0.5) { float d = max(dot(n, normalize(vec3(0.3,0.5,0.8))), 0.0); float rim = pow(1.0-ndv, 2.5); gl_FragColor = vec4(uColor*(0.3+0.75*d)*uBright + vec3(0.3)*rim, 1.0); }
+  else { float rim = pow(1.0-ndv, 2.1); float a = clamp((0.08 + 0.92*rim) * uBright, 0.0, 1.0); gl_FragColor = vec4(uColor, a * soft); }
+}`;
+
+function makeMat(color){
+  return new THREE.ShaderMaterial({
+    uniforms:{uColor:{value:new THREE.Color(color)},uBright:{value:S.bright},uFeather:{value:S.feather},uMode:{value:0}},
+    vertexShader:VERT, fragmentShader:FRAG,
+    side:THREE.DoubleSide, transparent:true, depthTest:false, depthWrite:false,
+    blending:THREE.AdditiveBlending
+  });
+}
+
+const allMats = [];
+function applyShader(){
+  const modes = {xray:0, solid:1, gore:2};
+  const mode = modes[S.shader];
+  for (const m of allMats){
+    m.uniforms.uColor.value.set(S.color);
+    m.uniforms.uBright.value = S.bright;
+    m.uniforms.uFeather.value = S.feather * 0.75;
+    m.uniforms.uMode.value = mode;
+    m.blending = (mode===1||mode===2) ? THREE.NormalBlending : THREE.AdditiveBlending;
+    m.transparent = mode===0;
+    m.needsUpdate = true;
+  }
+}
+
+// ===== HEAD (BodyParts3D) =====
+let headMETA = null;
+const headGroup = new THREE.Group();
+headGroup.matrixAutoUpdate = false;
+scene.add(headGroup);
+const headMeshes = {};
+const jawPivot = new THREE.Group();
+
+async function loadHeadData(){
+  statusEl.textContent = 'LOAD head-meta.json';
+  headMETA = await (await fetch('./head-meta.json')).json();
+  statusEl.textContent = 'LOAD head-data.bin';
+  const buf = await (await fetch('./head-data.bin')).arrayBuffer();
+
+  for (const m of headMETA.meshes) {
+    if (!['cranium','jaw','cerebrum','hindbrain','muscles','eyes'].includes(m.name)) continue;
+    const q = new Uint16Array(buf, m.offV, m.nv * 3);
+    const pos = new Float32Array(m.nv * 3);
+    for (let i = 0; i < q.length; i++) pos[i] = m.min[i % 3] + q[i] / 65535 * m.size[i % 3];
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(new THREE.BufferAttribute(new Uint16Array(buf, m.offI, m.ni).slice(), 1));
+    geo.computeVertexNormals();
+    const mat = makeMat(0xff2a2a); allMats.push(mat);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    if (m.name === 'jaw') {
+      jawPivot.position.fromArray(headMETA.jawPivot);
+      headGroup.add(jawPivot);
+      mesh.position.fromArray(headMETA.jawPivot).multiplyScalar(-1);
+      jawPivot.add(mesh);
+    } else {
+      headGroup.add(mesh);
+    }
+    headMeshes[m.name] = mesh;
+  }
+}
+
+// ===== REAL BONE EXTRACTION =====
+// Load skeleton.glb, extract per-bone vertex groups by dominant skin weight, build individual meshes.
+
+// Bone name -> MP landmark pair [a, b, group]. If pair is null, bone is positioned as a single reference.
+const BONE_MAP = {
+  'Bip01_L_UpperArm_019': { a: 11, b: 13, g: 'arms' },
+  'Bip01_L_Forearm_020':  { a: 13, b: 15, g: 'arms' },
+  'Bip01_L_Hand_021':     { a: 15, b: 19, g: 'arms' },
+  'Bip01_R_UpperArm_043': { a: 12, b: 14, g: 'arms' },
+  'Bip01_R_Forearm_044':  { a: 14, b: 16, g: 'arms' },
+  'Bip01_R_Hand_045':     { a: 16, b: 20, g: 'arms' },
+  'Bip01_L_Clavicle_018': { a: 11, b: 11, offset: 'clav', side: 'L', g: 'torso' },
+  'Bip01_R_Clavicle_042': { a: 12, b: 12, offset: 'clav', side: 'R', g: 'torso' },
+  'Bip01_L_Thigh_02':     { a: 23, b: 25, g: 'legs' },
+  'Bip01_L_Calf_03':      { a: 25, b: 27, g: 'legs' },
+  'Bip01_L_Foot_04':      { a: 27, b: 31, g: 'legs' },
+  'Bip01_R_Thigh_07':     { a: 24, b: 26, g: 'legs' },
+  'Bip01_R_Calf_00':      { a: 26, b: 28, g: 'legs' },
+  'Bip01_R_Foot_08':      { a: 28, b: 32, g: 'legs' },
+  'Bip01_Pelvis_01':      { a: 23, b: 24, pelvis: true, g: 'torso' },
+  'Bip01_Spine_011':      { a: 'midhip', b: 'midsh', frac:[0,0.33], g: 'torso' },
+  'Bip01_Spine1_012':     { a: 'midhip', b: 'midsh', frac:[0.33,0.66], g: 'torso' },
+  'Bip01_Spine2_013':     { a: 'midhip', b: 'midsh', frac:[0.66,1.0], g: 'torso' },
+  'Bip01_Spine4_014':     { a: 'midhip', b: 'midsh', frac:[0.9,1.0], g: 'torso' },
+};
+
+const boneObjects = {}; // name -> { mesh, restLen, restAxis, restCenter }
+
+async function loadAndExtractBones(){
+  statusEl.textContent = 'LOAD skeleton.glb';
+  const gltf = await new GLTFLoader().loadAsync('./skeleton.glb');
+  const root = gltf.scene;
+  root.updateMatrixWorld(true);
+
+  // Find skinned mesh + its skeleton
+  let smesh = null;
+  root.traverse(n => { if (!smesh && n.isSkinnedMesh) smesh = n; });
+  if (!smesh) throw new Error('no SkinnedMesh');
+
+  const geo = smesh.geometry;
+  const posAttr = geo.attributes.position;
+  const normAttr = geo.attributes.normal;
+  const skinIdx = geo.attributes.skinIndex;
+  const skinW = geo.attributes.skinWeight;
+  const idx = geo.index;
+
+  const bones = smesh.skeleton.bones;
+  // Make name -> boneIndex
+  const boneIdxByName = {};
+  for (let i = 0; i < bones.length; i++) boneIdxByName[bones[i].name] = i;
+
+  // For each vertex, find dominant bone (highest weight)
+  const nv = posAttr.count;
+  const dominant = new Int32Array(nv);
+  for (let v = 0; v < nv; v++) {
+    let maxW = 0, maxB = -1;
+    for (let k = 0; k < 4; k++) {
+      const bi = skinIdx.getComponent(v, k);
+      const w = skinW.getComponent(v, k);
+      if (w > maxW) { maxW = w; maxB = bi; }
+    }
+    dominant[v] = maxB;
+  }
+
+  // For each bone in BONE_MAP, collect vertices and build geometry in BIND-POSE WORLD space.
+  // We need bone-local vertex positions so that when we transform the bone, mesh follows.
+  // Strategy: transform each vertex by the bone's INVERSE bind matrix to get bone-local coords.
+
+  const bindMatrices = smesh.skeleton.boneInverses; // array of Matrix4
+  // World bind position = bone.matrixWorld (at bind) = inverse(bindInverse)
+
+  const tempV = new THREE.Vector3();
+  const tempN = new THREE.Vector3();
+
+  for (const boneName in BONE_MAP) {
+    const bi = boneIdxByName[boneName];
+    if (bi === undefined) { console.warn('no bone:', boneName); continue; }
+
+    // Collect vertex indices whose dominant bone == bi
+    const verts = [];
+    for (let v = 0; v < nv; v++) if (dominant[v] === bi) verts.push(v);
+    if (verts.length < 10) { console.warn('bone too few verts:', boneName, verts.length); continue; }
+
+    // Build vertex remap and new buffer in bone-local space
+    const vIdxMap = new Map();
+    const positions = [];
+    const normals = [];
+    const invBind = bindMatrices[bi];
+
+    for (const v of verts) {
+      tempV.fromBufferAttribute(posAttr, v);
+      tempV.applyMatrix4(invBind);
+      tempN.fromBufferAttribute(normAttr, v);
+      tempN.transformDirection(invBind);
+      vIdxMap.set(v, positions.length / 3);
+      positions.push(tempV.x, tempV.y, tempV.z);
+      normals.push(tempN.x, tempN.y, tempN.z);
+    }
+
+    // Build index: only triangles where ALL 3 verts are dominated by this bone
+    const newIndices = [];
+    if (idx) {
+      for (let t = 0; t < idx.count; t += 3) {
+        const a = idx.getX(t), b = idx.getX(t+1), c = idx.getX(t+2);
+        if (vIdxMap.has(a) && vIdxMap.has(b) && vIdxMap.has(c)) {
+          newIndices.push(vIdxMap.get(a), vIdxMap.get(b), vIdxMap.get(c));
+        }
+      }
+    }
+
+    const newGeo = new THREE.BufferGeometry();
+    newGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    newGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    if (newIndices.length > 0) newGeo.setIndex(newIndices);
+    newGeo.computeBoundingBox();
+
+    // Measure: length along local Y (bone main axis in Three.js convention), center
+    const bbox = newGeo.boundingBox;
+    const size = new THREE.Vector3(); bbox.getSize(size);
+    const center = new THREE.Vector3(); bbox.getCenter(center);
+
+    // Determine primary axis = longest dimension
+    const axes = [size.x, size.y, size.z];
+    const primaryAxis = axes.indexOf(Math.max(...axes)); // 0=x, 1=y, 2=z
+    const primaryLen = axes[primaryAxis];
+
+    const mat = makeMat(0xff2a2a); allMats.push(mat);
+    const mesh = new THREE.Mesh(newGeo, mat);
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.visible = false;
+
+    scene.add(mesh);
+    boneObjects[boneName] = {
+      mesh,
+      map: BONE_MAP[boneName],
+      restLen: primaryLen,
+      restCenter: center.clone(),
+      restAxis: primaryAxis,
+      restSize: size.clone()
+    };
+  }
+
+  console.log('Extracted bones:', Object.keys(boneObjects));
+  statusEl.textContent = `BONES: ${Object.keys(boneObjects).length}`;
+}
+
+function resize(){
+  const r = $('stage').getBoundingClientRect();
+  W = Math.max(2, Math.round(r.width)); H = Math.max(2, Math.round(r.height));
+  renderer.setSize(W, H, false);
+  camOrtho.right = W; camOrtho.top = H;
+  camOrtho.updateProjectionMatrix();
+  camHead.aspect = W/H;
+  camHead.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe($('stage'));
+
+// MediaPipe
+let poseLM=null, faceLM=null, handLM=null, lastTime=-1, latestPose=null, latestFace=null, latestHand=null;
+
+async function initMP(){
+  statusEl.textContent = 'LOAD MP MODELS';
+  const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  poseLM = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions:{ modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task", delegate:"GPU" },
+    runningMode:"VIDEO", numPoses:1, minPoseDetectionConfidence:0.4, minTrackingConfidence:0.4
+  });
+  faceLM = await FaceLandmarker.createFromOptions(vision, {
+    baseOptions:{ modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task", delegate:"GPU" },
+    runningMode:"VIDEO", numFaces:1, outputFacialTransformationMatrixes:true, outputFaceBlendshapes:true
+  });
+  handLM = await HandLandmarker.createFromOptions(vision, {
+    baseOptions:{ modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate:"GPU" },
+    runningMode:"VIDEO", numHands:2, minHandDetectionConfidence:0.4, minTrackingConfidence:0.4
+  });
+}
+
+async function startCam(){
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video:{facingMode:'user', width:{ideal:1280}, height:{ideal:960}}, audio:false });
+    video.srcObject = stream; await video.play(); resize();
+    statusEl.textContent = 'TRACKING';
+    loop();
+  } catch(e) { statusEl.textContent = 'CAMERA DENIED: '+e.message; }
+}
+
+// Smoothed landmarks
+const sPose = new Array(33); for (let i=0;i<33;i++) sPose[i] = new THREE.Vector3();
+const vis = new Float32Array(33);
+let hasPose=false, hasFace=false;
+const tmpM = new THREE.Matrix4();
+const tmpV1 = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3();
+const tmpQ = new THREE.Quaternion();
+
+// Place a bone mesh between two points. Use restLen and restAxis to orient.
+function placeBone(bObj, pA, pB, thick){
+  const {mesh, restLen, restAxis, restCenter} = bObj;
+  const dir = tmpV1.copy(pB).sub(pA);
+  const len = dir.length();
+  if (len < 1 || restLen < 1e-6) { mesh.visible = false; return; }
+  dir.normalize();
+  const scl = len / restLen;
+
+  // Rest axis unit vector in local space
+  const axisVec = new THREE.Vector3(0,0,0);
+  axisVec.setComponent(restAxis, 1);
+
+  const q = new THREE.Quaternion().setFromUnitVectors(axisVec, dir);
+
+  // The mesh's rest center (in local space) - after rotation & scale, place midpoint so bone goes from pA to pB
+  // We want: mesh transform maps (restCenter) -> midpoint, and the local axis direction to dir.
+  const mid = new THREE.Vector3().addVectors(pA, pB).multiplyScalar(0.5);
+
+  // Non-uniform scale: scale primary axis by scl, others by thick
+  const perpScl = thick * S.bthick;
+  const scaleVec = new THREE.Vector3(perpScl, perpScl, perpScl);
+  scaleVec.setComponent(restAxis, scl);
+
+  // Compose matrix: T(mid) * R(q) * S(scaleVec) * T(-restCenter)
+  const centerOffset = new THREE.Matrix4().makeTranslation(-restCenter.x, -restCenter.y, -restCenter.z);
+  const s = new THREE.Matrix4().makeScale(scaleVec.x, scaleVec.y, scaleVec.z);
+  const r = new THREE.Matrix4().makeRotationFromQuaternion(q);
+  const t = new THREE.Matrix4().makeTranslation(mid.x, mid.y, mid.z);
+  mesh.matrix.identity().multiply(t).multiply(r).multiply(s).multiply(centerOffset);
+  mesh.matrixWorldNeedsUpdate = true;
+  mesh.visible = true;
+}
+
+function placeBoneAtPoint(bObj, pos, scl){
+  const {mesh, restCenter} = bObj;
+  const centerOffset = new THREE.Matrix4().makeTranslation(-restCenter.x, -restCenter.y, -restCenter.z);
+  const s = new THREE.Matrix4().makeScale(scl, scl, scl);
+  const t = new THREE.Matrix4().makeTranslation(pos.x, pos.y, pos.z);
+  mesh.matrix.identity().multiply(t).multiply(s).multiply(centerOffset);
+  mesh.matrixWorldNeedsUpdate = true;
+  mesh.visible = true;
+}
+
+function updateHead(faceResult){
+  const mx = faceResult && faceResult.facialTransformationMatrixes && faceResult.facialTransformationMatrixes[0];
+  if (!mx) { headGroup.visible = false; return; }
+  tmpM.fromArray(mx.data);
+  const e = tmpM.elements;
+  if (Math.abs(e[12]) + Math.abs(e[13]) + Math.abs(e[14]) < 1e-6 && Math.abs(e[3]) + Math.abs(e[7]) + Math.abs(e[11]) > 1e-3) tmpM.transpose();
+  const scaleM = new THREE.Matrix4().makeScale(S.hscale, S.hscale, S.hscale);
+  tmpM.multiply(scaleM);
+  headGroup.matrix.copy(tmpM);
+  headGroup.matrixWorldNeedsUpdate = true;
+  headGroup.visible = true;
+
+  if (faceResult.faceBlendshapes && faceResult.faceBlendshapes[0]) {
+    const bs = faceResult.faceBlendshapes[0].categories;
+    const jawOpen = bs.find(c => c.categoryName === 'jawOpen');
+    if (jawOpen) jawPivot.rotation.x = Math.min(1, Math.max(0, jawOpen.score)) * 0.36;
+  }
+
+  for (const name in headMeshes) {
+    const mesh = headMeshes[name];
+    let on = false;
+    if (name === 'cranium' || name === 'jaw') on = S.skull;
+    else if (name === 'cerebrum' || name === 'hindbrain') on = S.brain;
+    else if (name === 'muscles') on = S.muscles;
+    else if (name === 'eyes') on = S.eyes;
+    mesh.visible = on;
+  }
+}
+
+function updateBones(){
+  // Hide all first
+  for (const name in boneObjects) boneObjects[name].mesh.visible = false;
+
+  const haveSh = (vis[11]||0) > 0.3 && (vis[12]||0) > 0.3;
+  const haveHip = (vis[23]||0) > 0.4 && (vis[24]||0) > 0.4;
+  if (!haveSh) return;
+
+  // Compute midshoulder, midhip (estimated if not visible)
+  const midsh = new THREE.Vector3().copy(sPose[11]).add(sPose[12]).multiplyScalar(0.5);
+  let midhip;
+  if (haveHip) midhip = new THREE.Vector3().copy(sPose[23]).add(sPose[24]).multiplyScalar(0.5);
+  else { const sw = sPose[11].distanceTo(sPose[12]); midhip = new THREE.Vector3(midsh.x, midsh.y - sw * 1.6, midsh.z); }
+
+  const shoulderPx = sPose[11].distanceTo(sPose[12]);
+  const unitPx = shoulderPx / 60;
+
+  for (const name in boneObjects) {
+    const bObj = boneObjects[name];
+    const map = bObj.map;
+    if (!S[map.g]) continue;
+
+    // Spine segments: interpolate between midhip and midsh
+    if (map.a === 'midhip' && map.b === 'midsh') {
+      const t0 = map.frac[0], t1 = map.frac[1];
+      const p0 = new THREE.Vector3().lerpVectors(midhip, midsh, t0);
+      const p1 = new THREE.Vector3().lerpVectors(midhip, midsh, t1);
+      placeBone(bObj, p0, p1, unitPx * 1.2);
+      continue;
+    }
+
+    // Clavicle: from midshoulder toward the specific shoulder
+    if (map.offset === 'clav') {
+      const shLm = map.side === 'L' ? sPose[11] : sPose[12];
+      if ((vis[map.side==='L'?11:12]||0) < 0.3) continue;
+      placeBone(bObj, midsh, shLm, unitPx * 0.8);
+      continue;
+    }
+
+    // Pelvis: centered at midhip
+    if (map.pelvis) {
+      if (haveHip) placeBone(bObj, sPose[23], sPose[24], unitPx * 2);
+      else placeBoneAtPoint(bObj, midhip, unitPx * 3);
+      continue;
+    }
+
+    // Normal 2-landmark bone
+    const a = map.a, b = map.b;
+    if ((vis[a]||0) < 0.25 || (vis[b]||0) < 0.25) continue;
+    placeBone(bObj, sPose[a], sPose[b], unitPx * 1.5);
+  }
+}
+
+function updateTracking(landmarks, faceLandmarks, faceResult){
+  const alpha = 1 - S.smooth;
+  if (landmarks) {
+    for (let i=0;i<33;i++){
+      const p = landmarks[i]; if (!p) continue;
+      tmpV1.set(p.x * W, (1 - p.y) * H, 0);
+      if (!hasPose) sPose[i].copy(tmpV1); else sPose[i].lerp(tmpV1, alpha);
+      vis[i] += ((p.visibility || 0) - vis[i]) * alpha;
+    }
+    hasPose = true;
+  }
+  hasFace = !!faceLandmarks;
+  updateHead(faceResult);
+  if (hasPose) updateBones();
+
+  const hipVis = (vis[23]+vis[24])/2;
+  const shVis = (vis[11]+vis[12])/2;
+  const kneeVis = (vis[25]+vis[26])/2;
+  let mode = 'HEAD';
+  if (hipVis>0.5 && kneeVis>0.3) mode='FULL';
+  else if (shVis>0.4) mode='UPPER';
+  badgeEl.textContent = `${mode} face:${hasFace?'Y':'N'} bones:${Object.keys(boneObjects).length}`;
+}
+
+// Debug
+const debugGeom = new THREE.SphereGeometry(5, 10, 8);
+const debugMat = new THREE.MeshBasicMaterial({color:0x00ff00, depthTest:false});
+const debugDots = [];
+for (let i=0;i<33;i++){ const m = new THREE.Mesh(debugGeom, debugMat); m.visible=false; m.renderOrder=100; scene.add(m); debugDots.push(m); }
+
+let frames=0, fpsAt=performance.now();
+function loop(){
+  const now = performance.now();
+  if (video.currentTime !== lastTime && video.readyState >= 2){
+    lastTime = video.currentTime;
+    try { latestPose = poseLM.detectForVideo(video, now); } catch(e){}
+    try { latestFace = faceLM.detectForVideo(video, now); } catch(e){}
+    const lm = latestPose && latestPose.landmarks && latestPose.landmarks[0];
+    const flm = latestFace && latestFace.faceLandmarks && latestFace.faceLandmarks[0];
+    updateTracking(lm, flm, latestFace);
+  }
+  for (let i=0;i<33;i++){ const d=debugDots[i]; if(S.debug && hasPose){ d.visible=true; d.position.copy(sPose[i]); } else d.visible=false; }
+
+  renderer.clear();
+  headGroup.visible = false;
+  renderer.render(scene, camOrtho);
+
+  renderer.autoClear = false;
+  // Hide body bones, show head
+  for (const name in boneObjects) boneObjects[name].mesh.userData._was = boneObjects[name].mesh.visible, boneObjects[name].mesh.visible = false;
+  headGroup.visible = hasFace;
+  renderer.render(scene, camHead);
+  for (const name in boneObjects) boneObjects[name].mesh.visible = boneObjects[name].mesh.userData._was;
+  renderer.autoClear = true;
+
+  frames++;
+  if (now-fpsAt>500){ const fps=Math.round(frames*1000/(now-fpsAt)); fpsEl.textContent=String(fps).padStart(2,'0')+' FPS'; frames=0; fpsAt=now; }
+  requestAnimationFrame(loop);
+}
+
+// Snap/rec
+$('snap').addEventListener('click', ()=>{
+  const out = document.createElement('canvas'); out.width=W; out.height=H;
+  const ctx = out.getContext('2d');
+  if (S.mirror){ ctx.translate(W,0); ctx.scale(-1,1); }
+  ctx.drawImage(video,0,0,W,H); ctx.drawImage(canvas,0,0);
+  const a = document.createElement('a'); a.download = `ghislin-xray-${Date.now()}.png`; a.href = out.toDataURL('image/png'); a.click();
+});
+let rec=null, chunks=[];
+$('recBtn').addEventListener('click', ()=>{
+  if (rec && rec.state==='recording'){ rec.stop(); return; }
+  const comp = document.createElement('canvas'); comp.width=W; comp.height=H;
+  const cctx = comp.getContext('2d');
+  let drawing=true;
+  (function df(){ if(!drawing)return; if(S.mirror){cctx.save();cctx.translate(W,0);cctx.scale(-1,1);} cctx.drawImage(video,0,0,W,H); if(S.mirror)cctx.restore(); cctx.drawImage(canvas,0,0); requestAnimationFrame(df); })();
+  const stream = comp.captureStream(30);
+  chunks=[]; rec = new MediaRecorder(stream, {mimeType:'video/webm;codecs=vp9'});
+  rec.ondataavailable = e => { if (e.data.size>0) chunks.push(e.data); };
+  rec.onstop = ()=>{ drawing=false; const blob = new Blob(chunks,{type:'video/webm'}); const a=document.createElement('a'); a.download=`ghislin-xray-${Date.now()}.webm`; a.href=URL.createObjectURL(blob); a.click(); $('recBtn').textContent='REC'; };
+  rec.start(); $('recBtn').textContent='STOP';
+});
+
+$('start').addEventListener('click', async ()=>{
+  $('intro').style.display='none';
+  statusEl.textContent = 'INIT';
+  await loadHeadData();
+  await loadAndExtractBones();
+  await initMP();
+  await startCam();
+});
+</script>
+</body>
+</html>
